@@ -80,6 +80,12 @@ impl Bus {
         self.mem[addr as usize]
     }
 
+    // Color-only hooks; the flat test bus has neither.
+    fn run_vram_dma(&mut self) {}
+    fn switch_speed(&mut self) -> bool {
+        false
+    }
+
     // IDU bus contention only matters in OAM on an actual DMG.
     fn read_idu(&mut self, addr: u16) -> u8 {
         self.read(addr)

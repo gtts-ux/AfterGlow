@@ -1,4 +1,4 @@
-//! Deterministic DMG machine. All host time and input enter through explicit calls.
+//! Deterministic DMG and CGB machine. All host time and input enter through explicit calls.
 pub mod apu;
 mod bus;
 pub mod cartridge;
@@ -22,6 +22,11 @@ impl Machine {
         let mut cpu = cpu::Cpu::default();
         if cart.rom[0x14d] == 0 {
             cpu.f = 0x80;
+        }
+        if cart.rom[0x143] & 0x80 != 0 {
+            // Register values left by the Color boot sequence.
+            (cpu.a, cpu.f) = (0x11, 0x80);
+            (cpu.b, cpu.c, cpu.d, cpu.e, cpu.h, cpu.l) = (0, 0, 0xff, 0x56, 0, 0x0d);
         }
         Ok(Self {
             cpu,
@@ -47,6 +52,11 @@ impl Machine {
         bincode::options()
             .serialize_into(&mut buf, self)
             .map_err(|e| e.to_string())?;
+        if let (Some(bus), Some(ppu)) = (&self.bus.color, &self.bus.ppu.color) {
+            bincode::options()
+                .serialize_into(&mut buf, &(bus, ppu))
+                .map_err(|e| e.to_string())?;
+        }
         buf.extend(crc32fast::hash(&buf).to_le_bytes());
         Ok(buf)
     }
@@ -61,10 +71,21 @@ impl Machine {
         if body[8..12] != self.checksum().to_le_bytes() {
             return Err("State belongs to a different cartridge".into());
         }
-        let mut next: Self = bincode::options()
-            .with_limit(1024 * 1024)
-            .deserialize(&body[12..])
+        let mut rest = &body[12..];
+        let options = bincode::options().with_limit(1024 * 1024);
+        let mut next: Self = options
+            .deserialize_from(&mut rest)
             .map_err(|e| e.to_string())?;
+        if self.bus.is_color() {
+            let (bus, ppu) = options
+                .deserialize_from(&mut rest)
+                .map_err(|e| e.to_string())?;
+            next.bus.color = Some(bus);
+            next.bus.ppu.color = Some(ppu);
+        }
+        if !rest.is_empty() {
+            return Err("Invalid machine state".into());
+        }
         if !next.cpu.valid()
             || !next.bus.valid_sizes()
             || !next.bus.cart.valid(&self.bus.cart)

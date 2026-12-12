@@ -1,8 +1,8 @@
 # Afterglow
 
-A native Rust emulator for the original monochrome Game Boy. It opens directly into **Starfall**, an original 32 KiB game with source included. No ROM download or boot image is needed.
+A native Rust emulator for the original Game Boy and Game Boy Color. It opens directly into **Starfall**, an original 32 KiB game with source included. No ROM download or boot image is needed.
 
-[Download for Intel Mac](https://github.com/gtts-ux/AfterGlow/releases/download/v0.1.0/Afterglow-macOS-Intel.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.1.0)
+[Download for Intel Mac](https://github.com/gtts-ux/AfterGlow/releases/download/v0.2.0/Afterglow-macOS-Intel.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.2.0)
 
 ![Afterglow running Starfall](docs/screenshots/Player.png)
 
@@ -16,7 +16,7 @@ Press **Enter** or **X**. Use **Left** and **Right** to steer the boat under the
 
 Use **Open ROM** or drag a local file into the window. The library stores file paths and lets you search names, mark favorites and filter by battery support. Removing an entry leaves the file and saves intact. Library and Controls suspend play. Returning to Player or Debugger continues from the current state unless you paused it.
 
-The file picker accepts uncompressed `.gb`, `.gbc` and `.bin` files. Use DMG-compatible cartridges you have permission to run. The desktop rejects Color-only cartridges. Supported controllers include ROM only, fixed RAM, MBC1, MBC2, MBC3 with optional clock, and MBC5 with optional rumble. Unsupported mapper and size codes produce an error.
+The file picker accepts uncompressed `.gb`, `.gbc` and `.bin` files. Use cartridges you have permission to run. Cartridges that declare Color support run in color; the rest run as on the original Game Boy. Color support is new: its sound follows original Game Boy behavior, the debugger’s graphics views stay monochrome, and the fast serial clock and infrared port are not emulated. Supported controllers include ROM only, fixed RAM, MBC1, MBC2, MBC3 with optional clock, and MBC5 with optional rumble. Unsupported mapper and size codes produce an error.
 
 | Action | Default |
 | --- | --- |

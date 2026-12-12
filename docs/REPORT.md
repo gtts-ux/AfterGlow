@@ -113,3 +113,7 @@ Test inputs remain external. Mooneye, dmg-acid2, SameSuite, Mealybug, RTC3Test a
 The supplied app is an x86_64 Mach-O bundle, locally ad hoc signed. Info.plist validation, strict code signature verification and the system-library dependency check passed. It lacks Apple notarization and an Apple Silicon binary. Windows and Linux builds, physical controller hot-plug and rumble, an actual link peer and long-duration audio drift have not been verified. Serial bit exchange is available in the core. The desktop has no cable or network peer interface.
 
 The model targets monochrome DMG hardware. Analog output and rare timing interactions can differ from a physical console. Battery clock catch-up depends on the save's modification time and whole elapsed seconds. The tests do not establish commercial game compatibility, bitwise determinism across different CPU architectures or compatibility with other emulators' state formats.
+
+## 0.2.0: Game Boy Color
+
+The sections above describe 0.1.0 on original Game Boy hardware. For 0.2.0, all 77 Rust tests passed, including five new Color tests, and the native smoke check passed. In Color mode, Blargg `cpu_instrs`, `instr_timing`, `mem_timing-2` and `interrupt_time` passed. `cgb_sound` passed 7 of 12 tests; tests 8 to 12 failed. Two Color-enhanced commercial games were checked through their introductions only. The external ROM suites, CPU vectors and graphics checks reported above were not rerun.

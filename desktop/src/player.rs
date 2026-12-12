@@ -221,7 +221,10 @@ impl App {
             && self.last_frame != p.frames
             && same_display
             && !self.cfg.lcd
-            && self.previous == p.frame
+            && match &p.color {
+                Some(c) => self.previous_color == c.frame,
+                None => self.previous == p.frame,
+            }
         {
             self.last_frame = p.frames;
             ui.data_mut(|d| d.insert_temp(id, key));
@@ -229,9 +232,16 @@ impl App {
             let k = if self.cfg.grid && scale >= 2. { 4 } else { 1 };
             let mut image = ColorImage::new([160 * k, 144 * k], Color32::BLACK);
             for (i, &shade) in p.frame.iter().enumerate() {
-                let mut color = palette[shade as usize];
+                // Color games bring their own palettes; the theme is for DMG.
+                let mut color = match &p.color {
+                    Some(c) => rgb555(c.frame[i]),
+                    None => palette[shade as usize],
+                };
                 if self.cfg.lcd {
-                    let old = palette[self.previous[i] as usize];
+                    let old = match &p.color {
+                        Some(_) => rgb555(self.previous_color[i]),
+                        None => palette[self.previous[i] as usize],
+                    };
                     let mix = |a: u8, b: u8| ((a as u16 * 4 + b as u16) / 5) as u8;
                     color = Color32::from_rgb(
                         mix(color.r(), old.r()),
@@ -266,6 +276,9 @@ impl App {
                 self.texture = Some(ui.ctx().load_texture("LCD", image, TextureOptions::NEAREST))
             }
             self.previous.copy_from_slice(&p.frame);
+            if let Some(c) = &p.color {
+                self.previous_color.copy_from_slice(&c.frame);
+            }
             self.last_frame = p.frames;
             ui.data_mut(|d| d.insert_temp(id, key));
         }
@@ -381,7 +394,12 @@ impl App {
     fn display_panel(&mut self, ui: &Ui, x: f32, h: f32) {
         let dy = ((h - 650.) / 170.).clamp(0., 1.);
         text(ui, x, 105., "Display", 20., TEXT);
-        mono(ui, x + 176., 106., "DMG-01", 13., MUTED);
+        let model = if self.machine.bus.is_color() {
+            "CGB"
+        } else {
+            "DMG-01"
+        };
+        mono(ui, x + 176., 106., model, 13., MUTED);
         let y = 143. + dy * 6.;
         text(ui, x, y, "Color palette", 14., MUTED);
         let step = 49. + dy * 9.;
@@ -733,4 +751,13 @@ impl App {
         }
         mono(ui,x,h-26.,"Space  Pause     Tab  4×     F5  Save     F8  Restore     F10  Step     F11  Fullscreen",13.,MUTED);
     }
+}
+
+/// Expand a Color palette entry to the display's eight bits per channel.
+fn rgb555(value: u16) -> Color32 {
+    let channel = |shift: u16| {
+        let v = (value >> shift & 31) as u8;
+        v << 3 | v >> 2
+    };
+    Color32::from_rgb(channel(0), channel(5), channel(10))
 }

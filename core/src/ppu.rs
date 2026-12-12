@@ -1,4 +1,4 @@
-//! DMG LCD pipeline, clocked once per dot by the shared bus.
+//! DMG and CGB LCD pipeline, clocked once per dot by the shared bus.
 //!
 //! The physical line, readable LY and mode, and the sources of the STAT
 //! interrupt do not all change together. Keep those signals distinct. In
@@ -47,6 +47,61 @@ struct Pipeline {
     obj_pixels: [u8; 8],
 }
 
+/// State that exists only on Game Boy Color. It is kept apart so that
+/// original Game Boy save states keep their layout.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Color {
+    /// Last completed frame as RGB555, red in the low bits.
+    pub frame: Vec<u16>,
+    drawing: Vec<u16>,
+    bg_ram: Vec<u8>,
+    obj_ram: Vec<u8>,
+    bcps: u8,
+    ocps: u8,
+    vbk: u8,
+    fetch_attr: u8,
+    row_attr: u8,
+    obj_pal: [u8; 8],
+    obj_index: [u8; 8],
+    /// Set on entry to HBlank; the bus consumes it to step HDMA.
+    pub(crate) hblank: bool,
+}
+
+impl Default for Color {
+    fn default() -> Self {
+        Self {
+            frame: vec![0x7fff; 160 * 144],
+            drawing: vec![0x7fff; 160 * 144],
+            bg_ram: vec![0xff; 64],
+            obj_ram: vec![0xff; 64],
+            bcps: 0,
+            ocps: 0,
+            vbk: 0,
+            fetch_attr: 0,
+            row_attr: 0,
+            obj_pal: [0; 8],
+            obj_index: [0; 8],
+            hblank: false,
+        }
+    }
+}
+
+impl Color {
+    fn valid(&self) -> bool {
+        self.frame.len() == 160 * 144
+            && self.drawing.len() == 160 * 144
+            && self.bg_ram.len() == 64
+            && self.obj_ram.len() == 64
+            && self.vbk <= 1
+            && self.obj_pal.iter().all(|&p| p < 8)
+    }
+}
+
+fn rgb555(ram: &[u8], palette: u8, color: u8) -> u16 {
+    let at = (palette as usize & 7) * 8 + color as usize * 2;
+    u16::from_le_bytes([ram[at], ram[at + 1]]) & 0x7fff
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Ppu {
     /// Last completed frame. Each byte is already mapped through BGP/OBPx.
@@ -81,6 +136,8 @@ pub struct Ppu {
     drawing: Vec<u8>,
     pipe: Pipeline,
     lcd_sample: Option<(u16, u8, u8)>,
+    #[serde(skip)]
+    pub color: Option<Box<Color>>,
 }
 
 impl Default for Ppu {
@@ -119,6 +176,7 @@ impl Default for Ppu {
             drawing: vec![0; 160 * 144],
             pipe: Pipeline::default(),
             lcd_sample: None,
+            color: None,
         }
     }
 }
@@ -158,10 +216,36 @@ impl Ppu {
         p
     }
 
+    /// Color hardware after boot: two VRAM banks and white palettes.
+    pub(crate) fn after_color_boot() -> Self {
+        Self {
+            vram: vec![0; 0x4000],
+            color: Some(Box::default()),
+            ..Self::default()
+        }
+    }
+
+    #[inline]
+    fn vram_bank(&self) -> usize {
+        self.color.as_ref().map_or(0, |c| c.vbk as usize * 0x2000)
+    }
+
+    /// CPU-side VRAM address in the selected bank, ignoring display locks.
+    pub(crate) fn vram_index(&self, addr: u16) -> usize {
+        (addr as usize & 0x1fff) + self.vram_bank()
+    }
+
+    #[inline]
+    fn window_enabled(&self) -> bool {
+        // On CGB, LCDC bit 0 is object priority and no longer hides the window.
+        self.lcdc & 0x20 != 0 && (self.lcdc & 1 != 0 || self.color.is_some())
+    }
+
     /// Bound all indices restored from an external snapshot before resuming.
     pub fn valid(&self) -> bool {
         let p = &self.pipe;
-        self.vram.len() == 8192
+        self.vram.len() == if self.color.is_some() { 0x4000 } else { 0x2000 }
+            && self.color.as_ref().is_none_or(|c| c.valid())
             && self.oam.len() == 160
             && self.frame.len() == 160 * 144
             && self.drawing.len() == 160 * 144
@@ -194,7 +278,7 @@ impl Ppu {
             // The read lock arrives a machine cycle ahead of the visible
             // mode transition. LCD startup does not have the first OAM scan.
             0x8000..=0x9fff if self.mode != TRANSFER && !(self.mode == OAM && self.dot >= 76) => {
-                self.vram[(addr - 0x8000) as usize]
+                self.vram[self.vram_index(addr)]
             }
             0xfe00..=0xfe9f
                 if self.mode < OAM && !(self.dot >= 452 && self.line < 143) && !self.dma_active =>
@@ -212,13 +296,24 @@ impl Ppu {
             0xff49 => self.obp1,
             0xff4a => self.wy,
             0xff4b => self.wx,
+            0xff4f | 0xff68..=0xff6b => self.color.as_ref().map_or(0xff, |c| match addr {
+                0xff4f => 0xfe | c.vbk,
+                0xff68 => 0x40 | c.bcps,
+                0xff6a => 0x40 | c.ocps,
+                _ if self.mode == TRANSFER => 0xff,
+                0xff69 => c.bg_ram[(c.bcps & 63) as usize],
+                _ => c.obj_ram[(c.ocps & 63) as usize],
+            }),
             _ => 0xff,
         }
     }
 
     pub fn write(&mut self, addr: u16, val: u8, iflag: &mut u8) {
         match addr {
-            0x8000..=0x9fff if self.mode != TRANSFER => self.vram[(addr - 0x8000) as usize] = val,
+            0x8000..=0x9fff if self.mode != TRANSFER => {
+                let at = self.vram_index(addr);
+                self.vram[at] = val
+            }
             // OAM has a brief write-only slot at the end of the scan.
             0xfe00..=0xfe9f
                 if !self.dma_active && (self.mode < OAM || self.mode == OAM && self.dot >= 76) =>
@@ -240,6 +335,9 @@ impl Ppu {
                     self.window_line = 0;
                     self.lcd_sample = None;
                     self.frame.fill(0);
+                    if let Some(c) = &mut self.color {
+                        c.frame.fill(0x7fff);
+                    }
                     // The LY comparator retains its last output with LCD
                     // power off, including whether that source held STAT high.
                     self.stat_line = self.stat & 0x40 != 0 && self.coincidence;
@@ -255,7 +353,9 @@ impl Ppu {
                 self.stat = val & 0x78;
                 if self.enabled() {
                     // DMG briefly drives all four interrupt selects high.
-                    self.stat_glitch = 4;
+                    if self.color.is_none() {
+                        self.stat_glitch = 4;
+                    }
                     self.update_stat(iflag);
                 }
             }
@@ -283,6 +383,29 @@ impl Ppu {
             }
             0xff4a => self.wy = val,
             0xff4b => self.wx = val,
+            0xff4f | 0xff68..=0xff6b => {
+                let locked = self.mode == TRANSFER;
+                let Some(c) = &mut self.color else { return };
+                match addr {
+                    0xff4f => c.vbk = val & 1,
+                    0xff68 => c.bcps = val & 0xbf,
+                    0xff6a => c.ocps = val & 0xbf,
+                    _ => {
+                        let (ram, index) = if addr == 0xff69 {
+                            (&mut c.bg_ram, &mut c.bcps)
+                        } else {
+                            (&mut c.obj_ram, &mut c.ocps)
+                        };
+                        // The index still advances when the write is locked out.
+                        if !locked {
+                            ram[(*index & 63) as usize] = val;
+                        }
+                        if *index & 0x80 != 0 {
+                            *index = 0x80 | (*index + 1) & 63;
+                        }
+                    }
+                }
+            }
             _ => (),
         }
     }
@@ -330,6 +453,9 @@ impl Ppu {
                 self.frames = self.frames.wrapping_add(1);
                 if !self.first_frame {
                     std::mem::swap(&mut self.frame, &mut self.drawing);
+                    if let Some(c) = &mut self.color {
+                        std::mem::swap(&mut c.frame, &mut c.drawing);
+                    }
                 }
                 self.first_frame = false;
                 self.wy_met = false;
@@ -409,7 +535,7 @@ impl Ppu {
                 if self.dot < 95
                     && !self.pipe.window
                     && self.sampled_wx as u16 == self.dot - 88
-                    && self.lcdc & 0x21 == 0x21
+                    && self.window_enabled()
                     && self.wy_met
                 {
                     let fine = self.pipe.discard;
@@ -424,6 +550,11 @@ impl Ppu {
                     return;
                 }
                 if self.stat_sources == 8 {
+                    if self.mode != HBLANK {
+                        if let Some(c) = &mut self.color {
+                            c.hblank = true;
+                        }
+                    }
                     self.mode = HBLANK;
                 }
                 self.transfer_dot();
@@ -443,10 +574,8 @@ impl Ppu {
         let pending_fetch = if p.remaining == 0 { 6 - p.phase } else { 0 };
         let pending_obj =
             self.lcdc & 2 != 0 && p.next < p.count && p.sprites[p.next as usize].x < 168;
-        let pending_win = self.wy_met
-            && !p.window
-            && self.lcdc & 0x21 == 0x21
-            && (p.x + 7..166).contains(&self.wx);
+        let pending_win =
+            self.wy_met && !p.window && self.window_enabled() && (p.x + 7..166).contains(&self.wx);
         !pending_obj
             && !pending_win
             && (p.obj_wait as usize + pending_fetch as usize + p.discard as usize + 160
@@ -459,7 +588,7 @@ impl Ppu {
     /// This is distinct from the ordinary access lockout. The address and
     /// value on the CPU side don't select which *bytes* are corrupted.
     pub(crate) fn corrupt_oam(&mut self, read: bool, idu: bool) {
-        if self.mode != OAM || self.dot >= 76 || self.dma_active {
+        if self.color.is_some() || self.mode != OAM || self.dot >= 76 || self.dma_active {
             return;
         }
         // At the bus sample following an M-cycle, the first row is already
@@ -531,6 +660,14 @@ impl Ppu {
         tile * 16 + (y as usize & 7) * 2
     }
 
+    /// Row address for the tile being fetched, honouring CGB bank and Y flip.
+    #[inline]
+    fn fetch_address(&self, id: u8, y: u8) -> usize {
+        let attr = self.color.as_ref().map_or(0, |c| c.fetch_attr);
+        let y = if attr & 0x40 != 0 { !y } else { y };
+        self.tile_row(id, y) + if attr & 8 != 0 { 0x2000 } else { 0 }
+    }
+
     /// The entire selected background map in display shades, without the
     /// scrolling viewport, sprites, CPU VRAM locks or window overlay.
     pub fn bg_pixel(&self, x: u8, y: u8) -> u8 {
@@ -551,7 +688,7 @@ impl Ppu {
         }
         // Disabling the window changes the next tile-map read. Pixels
         // already in the FIFO still drain without a restart penalty.
-        if self.pipe.phase == 2 && self.pipe.window && self.lcdc & 0x21 != 0x21 {
+        if self.pipe.phase == 2 && self.pipe.window && !self.window_enabled() {
             self.pipe.window = false;
             self.pipe.tile_x = (self.pipe.x + self.pipe.remaining).div_ceil(8);
             self.pipe.last_tile = None;
@@ -570,9 +707,17 @@ impl Ppu {
                     self.pipe.tile_x.wrapping_add(self.scx / 8)
                 };
                 self.pipe.tile_id = self.tile_index(col, y, self.pipe.window);
+                let map = if self.lcdc & if self.pipe.window { 0x40 } else { 8 } == 0 {
+                    0x3800
+                } else {
+                    0x3c00
+                };
+                if let Some(c) = &mut self.color {
+                    c.fetch_attr = self.vram[map + (y as usize / 8) * 32 + (col as usize & 31)];
+                }
             }
-            4 => self.pipe.lo = self.vram[self.tile_row(self.pipe.tile_id, y)],
-            6 => self.pipe.hi = self.vram[self.tile_row(self.pipe.tile_id, y) + 1],
+            4 => self.pipe.lo = self.vram[self.fetch_address(self.pipe.tile_id, y)],
+            6 => self.pipe.hi = self.vram[self.fetch_address(self.pipe.tile_id, y) + 1],
             _ => (),
         }
     }
@@ -624,17 +769,25 @@ impl Ppu {
                 let row = if attr & 0x40 != 0 { !s.row } else { s.row } & mask;
                 self.pipe.obj_row = id as u16 * 16 + row as u16 * 2;
                 self.pipe.obj_attr = attr;
-                self.pipe.obj_lo = self.vram[self.pipe.obj_row as usize];
+                self.pipe.obj_lo = self.vram[self.pipe.obj_row as usize + self.obj_bank()];
             }
             1 => {
                 let lo = self.pipe.obj_lo;
-                let hi = self.vram[self.pipe.obj_row as usize + 1];
+                let hi = self.vram[self.pipe.obj_row as usize + 1 + self.obj_bank()];
                 let attr = self.pipe.obj_attr;
                 for col in 8u8.saturating_sub(s.x)..8 {
                     let bit = if attr & 0x20 == 0 { 7 - col } else { col };
                     let color = (lo >> bit & 1) | ((hi >> bit & 1) << 1);
-                    let dest = &mut self.pipe.obj_pixels[((s.x + col) & 7) as usize];
-                    if *dest == 0 && color != 0 {
+                    let slot = ((s.x + col) & 7) as usize;
+                    let dest = &mut self.pipe.obj_pixels[slot];
+                    if let Some(c) = &mut self.color {
+                        // CGB priority follows OAM order, not X position.
+                        if color != 0 && (*dest == 0 || s.oam < c.obj_index[slot]) {
+                            *dest = (attr & 0x80) | color;
+                            c.obj_pal[slot] = attr & 7;
+                            c.obj_index[slot] = s.oam;
+                        }
+                    } else if *dest == 0 && color != 0 {
                         *dest = (attr & 0x90) | color;
                     }
                 }
@@ -645,9 +798,25 @@ impl Ppu {
     }
 
     #[inline]
+    fn obj_bank(&self) -> usize {
+        if self.color.is_some() && self.pipe.obj_attr & 8 != 0 {
+            0x2000
+        } else {
+            0
+        }
+    }
+
+    #[inline]
     fn latch_row(&mut self) {
         self.pipe.row_lo = self.pipe.lo;
         self.pipe.row_hi = self.pipe.hi;
+        if let Some(c) = &mut self.color {
+            c.row_attr = c.fetch_attr;
+            if c.row_attr & 0x20 != 0 {
+                self.pipe.row_lo = self.pipe.row_lo.reverse_bits();
+                self.pipe.row_hi = self.pipe.row_hi.reverse_bits();
+            }
+        }
         self.pipe.remaining = 8;
         self.pipe.phase = 0;
         self.pipe.tile_x = self.pipe.tile_x.wrapping_add(1);
@@ -672,7 +841,7 @@ impl Ppu {
                     return;
                 }
             }
-            let enabled = self.lcdc & 0x21 == 0x21;
+            let enabled = self.window_enabled();
             if self.pipe.window
                 && enabled
                 && self.pipe.remaining == 0
@@ -680,7 +849,12 @@ impl Ppu {
                 && self.pipe.tile_x > 0
             {
                 // Re-triggering the window at a tile boundary inserts a blank pixel.
-                self.drawing[self.line as usize * 160 + x as usize] = palette(self.bgp, 0);
+                let at = self.line as usize * 160 + x as usize;
+                self.drawing[at] = palette(self.bgp, 0);
+                if let Some(c) = &mut self.color {
+                    self.drawing[at] = 0;
+                    c.drawing[at] = rgb555(&c.bg_ram, c.row_attr, 0);
+                }
                 self.pipe.x += 1;
                 return;
             } else if !self.pipe.window && self.wy_met && enabled {
@@ -732,7 +906,7 @@ impl Ppu {
         }
 
         let bit = self.pipe.remaining;
-        let bg = if self.lcdc & 1 != 0 {
+        let bg = if self.lcdc & 1 != 0 || self.color.is_some() {
             (self.pipe.row_lo >> bit & 1) | ((self.pipe.row_hi >> bit & 1) << 1)
         } else {
             0
@@ -741,6 +915,19 @@ impl Ppu {
         // Resolve object priority before comparing the winning object with
         // the raw BG index. Palette conversion happens only at the LCD.
         let pos = self.line as u16 * 160 + x as u16;
+        if let Some(c) = &mut self.color {
+            let above = self.lcdc & 1 != 0 && bg != 0 && (obj | c.row_attr) & 0x80 != 0;
+            let (index, rgb) = if self.lcdc & 2 != 0 && obj != 0 && !above {
+                let palette = c.obj_pal[(x & 7) as usize];
+                (obj & 3, rgb555(&c.obj_ram, palette, obj & 3))
+            } else {
+                (bg, rgb555(&c.bg_ram, c.row_attr, bg))
+            };
+            self.drawing[pos as usize] = index;
+            c.drawing[pos as usize] = rgb;
+            self.pipe.x += 1;
+            return;
+        }
         let shade = if self.lcdc & 2 != 0 && obj != 0 && (obj & 0x80 == 0 || bg == 0) {
             self.lcd_sample = Some((pos, 1 + ((obj >> 4) & 1), obj & 3));
             palette(

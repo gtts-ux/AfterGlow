@@ -315,6 +315,7 @@ impl Cpu {
                 return;
             }
         }
+        bus.run_vram_dma();
         let op = if self.halt_bug {
             self.halt_bug = false;
             bus.read(self.pc)
@@ -342,6 +343,10 @@ impl Cpu {
                 bus.write(addr.wrapping_add(1), hi);
             }
             0x10 => {
+                if bus.switch_speed() {
+                    self.pc = self.pc.wrapping_add(1);
+                    return;
+                }
                 let pending = bus.pending() != 0;
                 let wake = bus.stop_wake();
                 if !pending {

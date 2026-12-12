@@ -23,9 +23,9 @@ impl Timer {
         }
     }
     #[inline]
-    fn set_div(&mut self, v: u16, apu: &mut Apu) {
+    fn set_div(&mut self, v: u16, apu: &mut Apu, apu_bit: u16) {
         let old = self.signal();
-        if self.div & !v & 0x1000 != 0 {
+        if self.div & !v & apu_bit != 0 {
             apu.div_fall()
         }
         self.div = v;
@@ -34,7 +34,7 @@ impl Timer {
     // Register writes and divider edges are M-cycle aligned. TIMA has a
     // cancellable overflow cycle followed by a write-protected reload cycle.
     #[inline]
-    fn advance(&mut self, iflag: &mut u8, apu: &mut Apu, tac: Option<u8>) {
+    fn advance(&mut self, iflag: &mut u8, apu: &mut Apu, tac: Option<u8>, apu_bit: u16) {
         self.reloaded = self.overflow;
         if self.overflow {
             self.overflow = false;
@@ -47,7 +47,7 @@ impl Timer {
         if let Some(v) = tac {
             self.set_tac(v);
         }
-        self.set_div(self.div.wrapping_add(4), apu);
+        self.set_div(self.div.wrapping_add(4), apu, apu_bit);
     }
 
     // The serial clock edge precedes the CPU-visible DIV transition
@@ -81,6 +81,23 @@ struct Dma {
     byte: u8,
 }
 
+/// Speed switch, work RAM banking and VRAM DMA of the Game Boy Color.
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub(crate) struct Color {
+    svbk: u8,
+    armed: bool,
+    double: bool,
+    apu_half: bool,
+    infrared: u8,
+    source: u16,
+    target: u16,
+    /// Remaining 16-byte blocks, minus one.
+    blocks: u8,
+    hblank_dma: bool,
+    general_dma: bool,
+    block_due: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Bus {
     pub cart: Cartridge,
@@ -98,6 +115,8 @@ pub struct Bus {
     timer: Timer,
     serial: Serial,
     dma: Dma,
+    #[serde(skip)]
+    pub(crate) color: Option<Color>,
 }
 impl Default for Bus {
     fn default() -> Self {
@@ -129,19 +148,156 @@ impl Default for Bus {
                 pos: 160,
                 byte: 0xff,
             },
+            color: None,
         }
     }
 }
 impl Bus {
     pub(crate) fn with_cart(cart: Cartridge) -> Self {
+        if cart.rom[0x143] & 0x80 == 0 {
+            return Self {
+                ppu: Ppu::after_boot(&cart.rom),
+                cart,
+                ..Self::default()
+            };
+        }
         Self {
-            ppu: Ppu::after_boot(&cart.rom),
+            ppu: Ppu::after_color_boot(),
             cart,
+            wram: vec![0; 0x8000],
+            color: Some(Color {
+                blocks: 0x7f,
+                ..Color::default()
+            }),
             ..Self::default()
         }
     }
+    /// True when this cartridge runs on Game Boy Color hardware.
+    pub fn is_color(&self) -> bool {
+        self.color.is_some()
+    }
+    #[inline]
+    fn double_speed(&self) -> bool {
+        self.color.as_ref().is_some_and(|c| c.double)
+    }
+    #[inline]
+    fn apu_bit(&self) -> u16 {
+        if self.double_speed() {
+            0x2000
+        } else {
+            0x1000
+        }
+    }
+    #[inline]
+    fn wram_index(&self, addr: u16) -> usize {
+        let at = addr as usize & 0x1fff;
+        match &self.color {
+            Some(c) if at >= 0x1000 => (c.svbk.max(1) as usize) * 0x1000 + (at - 0x1000),
+            _ => at,
+        }
+    }
+    /// STOP with KEY1 armed changes CPU speed instead of stopping.
+    pub(crate) fn switch_speed(&mut self) -> bool {
+        if !self.color.as_ref().is_some_and(|c| c.armed) {
+            return false;
+        }
+        for _ in 0..2050 {
+            self.idle();
+        }
+        self.reset_div();
+        if let Some(c) = &mut self.color {
+            c.armed = false;
+            c.double = !c.double;
+        }
+        true
+    }
+    /// Run any VRAM DMA that is due. The CPU is stalled while it copies.
+    #[inline]
+    pub(crate) fn run_vram_dma(&mut self) {
+        if self
+            .color
+            .as_ref()
+            .is_some_and(|c| c.block_due || c.general_dma)
+        {
+            self.vram_dma();
+        }
+    }
+    fn vram_dma(&mut self) {
+        loop {
+            let Some(c) = &self.color else { return };
+            let (source, target) = (c.source, c.target);
+            for i in 0..16 {
+                let from = source.wrapping_add(i);
+                let byte = if (0x8000..0xa000).contains(&from) {
+                    0xff
+                } else {
+                    self.mapped_read(from)
+                };
+                let at = self.ppu.vram_index(target.wrapping_add(i));
+                self.ppu.vram[at] = byte;
+            }
+            for _ in 0..if self.double_speed() { 16 } else { 8 } {
+                self.idle();
+            }
+            let Some(c) = &mut self.color else { return };
+            c.source = c.source.wrapping_add(16);
+            c.target = (c.target + 16) & 0x1fff;
+            c.block_due = false;
+            if c.blocks == 0 {
+                c.blocks = 0x7f;
+                c.hblank_dma = false;
+                c.general_dma = false;
+                return;
+            }
+            c.blocks -= 1;
+            if !c.general_dma {
+                return;
+            }
+        }
+    }
+    fn color_read(&self, addr: u16) -> u8 {
+        let Some(c) = &self.color else { return 0xff };
+        match addr {
+            0xff4d => (c.double as u8) << 7 | 0x7e | c.armed as u8,
+            0xff55 => {
+                let idle = !(c.hblank_dma || c.general_dma);
+                (idle as u8) << 7 | c.blocks
+            }
+            0xff56 => 0x3e | c.infrared,
+            0xff70 => 0xf8 | c.svbk,
+            _ => 0xff,
+        }
+    }
+    fn color_write(&mut self, addr: u16, v: u8) {
+        let in_hblank = self.ppu.mode == 0;
+        let Some(c) = &mut self.color else { return };
+        match addr {
+            0xff4d => c.armed = v & 1 != 0,
+            0xff51 => c.source = (c.source & 0x00ff) | (v as u16) << 8,
+            0xff52 => c.source = (c.source & 0xff00) | (v & 0xf0) as u16,
+            0xff53 => c.target = (c.target & 0x00ff) | ((v & 0x1f) as u16) << 8,
+            0xff54 => c.target = (c.target & 0x1f00) | (v & 0xf0) as u16,
+            0xff55 => {
+                if c.hblank_dma && v & 0x80 == 0 {
+                    c.hblank_dma = false;
+                    c.block_due = false;
+                } else {
+                    c.blocks = v & 0x7f;
+                    c.hblank_dma = v & 0x80 != 0;
+                    c.general_dma = !c.hblank_dma;
+                    c.block_due = c.hblank_dma && in_hblank;
+                }
+            }
+            0xff56 => c.infrared = v & 0xc1,
+            0xff70 => c.svbk = v & 7,
+            _ => {}
+        }
+    }
     pub(crate) fn valid_sizes(&self) -> bool {
-        self.wram.len() == 8192
+        let color = self.color.as_ref();
+        self.wram.len() == if color.is_some() { 0x8000 } else { 0x2000 }
+            && color.is_some() == self.ppu.color.is_some()
+            && color.is_none_or(|c| c.svbk < 8 && c.blocks < 128 && c.target < 0x2000)
             && self.hram.len() == 127
             && self.ppu.valid()
             && self.serial.count < 8
@@ -152,7 +308,7 @@ impl Bus {
             && self.dma.pos <= 160
             && self.dma.page < 0xe0
             && self.select & !0x30 == 0
-            && self.ticks & 3 == 0
+            && self.ticks & if color.is_some() { 1 } else { 3 } == 0
     }
     #[inline]
     pub fn pending(&self) -> u8 {
@@ -187,7 +343,8 @@ impl Bus {
         if self.timer.serial_counter() & 0x80 != 0 {
             self.serial_edge();
         }
-        self.timer.set_div(0, &mut self.apu);
+        let apu_bit = self.apu_bit();
+        self.timer.set_div(0, &mut self.apu, apu_bit);
     }
     pub fn stopped_idle(&mut self) {
         self.ticks += 4;
@@ -223,19 +380,38 @@ impl Bus {
     }
     #[inline]
     fn cycle(&mut self, tac: Option<u8>) {
-        self.ticks += 4;
-        self.timer.advance(&mut self.iflag, &mut self.apu, tac);
+        // `ticks` counts LCD dots. At double speed one CPU M-cycle is two.
+        let double = self.double_speed();
+        let dots = if double { 2 } else { 4 };
+        self.ticks += dots;
+        let apu_bit = self.apu_bit();
+        self.timer
+            .advance(&mut self.iflag, &mut self.apu, tac, apu_bit);
         if self.timer.serial_counter() == 0 {
             self.serial_edge();
         }
         if self.dma.next != 0 || self.ppu.dma_active {
             self.dma_cycle()
         }
-        for _ in 0..4 {
+        for _ in 0..dots {
             self.cart.tick();
             self.ppu.tick(&mut self.iflag);
         }
-        self.apu.machine_cycle();
+        let mut sound = true;
+        if let Some(c) = &mut self.color {
+            if let Some(p) = &mut self.ppu.color {
+                if std::mem::take(&mut p.hblank) && c.hblank_dma {
+                    c.block_due = true;
+                }
+            }
+            if double {
+                c.apu_half = !c.apu_half;
+                sound = !c.apu_half;
+            }
+        }
+        if sound {
+            self.apu.machine_cycle();
+        }
     }
     fn serial_edge(&mut self) {
         if self.serial.sc == 0x81 {
@@ -318,14 +494,17 @@ impl Bus {
     /// Debugger access bypasses CPU display lockouts and consumes no clocks.
     pub fn peek(&self, addr: u16) -> u8 {
         match addr {
-            0x8000..=0x9fff => self.ppu.vram[addr as usize - 0x8000],
+            0x8000..=0x9fff => self.ppu.vram[self.ppu.vram_index(addr)],
             0xfe00..=0xfe9f => self.ppu.oam[addr as usize - 0xfe00],
             _ => self.mapped_read(addr),
         }
     }
     pub fn poke(&mut self, addr: u16, v: u8) {
         match addr {
-            0x8000..=0x9fff => self.ppu.vram[addr as usize - 0x8000] = v,
+            0x8000..=0x9fff => {
+                let at = self.ppu.vram_index(addr);
+                self.ppu.vram[at] = v
+            }
             0xfe00..=0xfe9f => self.ppu.oam[addr as usize - 0xfe00] = v,
             _ => self.mapped_write(addr, v),
         }
@@ -333,7 +512,7 @@ impl Bus {
     fn mapped_read(&self, addr: u16) -> u8 {
         match addr {
             0..=0x7fff | 0xa000..=0xbfff => self.cart.read(addr),
-            0xc000..=0xfdff => self.wram[addr as usize & 0x1fff],
+            0xc000..=0xfdff => self.wram[self.wram_index(addr)],
             0xfea0..=0xfeff => {
                 if self.ppu.read(0xff41) & 2 != 0 {
                     0xff
@@ -351,7 +530,10 @@ impl Bus {
             0xff0f => self.iflag | 0xe0,
             0xff10..=0xff3f => self.apu.read(addr),
             0xff46 => self.dma.reg,
-            0x8000..=0x9fff | 0xfe00..=0xfe9f | 0xff40..=0xff4b => self.ppu.read(addr),
+            0x8000..=0x9fff | 0xfe00..=0xfe9f | 0xff40..=0xff4b | 0xff4f | 0xff68..=0xff6b => {
+                self.ppu.read(addr)
+            }
+            0xff4d | 0xff51..=0xff56 | 0xff70 => self.color_read(addr),
             0xff80..=0xfffe => self.hram[addr as usize - 0xff80],
             0xffff => self.ie,
             _ => 0xff,
@@ -360,7 +542,10 @@ impl Bus {
     fn mapped_write(&mut self, addr: u16, v: u8) {
         match addr {
             0..=0x7fff | 0xa000..=0xbfff => self.cart.write(addr, v),
-            0xc000..=0xfdff => self.wram[addr as usize & 0x1fff] = v,
+            0xc000..=0xfdff => {
+                let at = self.wram_index(addr);
+                self.wram[at] = v
+            }
             0xff00 => {
                 let old = self.joy();
                 self.select = v & 0x30;
@@ -390,15 +575,18 @@ impl Bus {
             }
             0xff07 => self.timer.set_tac(v),
             0xff0f => self.iflag = v & 31,
-            0xff26 => self.apu.power_write(v, self.timer.div & 0x1000 != 0),
+            0xff26 => self
+                .apu
+                .power_write(v, self.timer.div & self.apu_bit() != 0),
             0xff10..=0xff3f => self.apu.write(addr, v),
             0xff46 => {
                 self.dma.reg = v;
                 self.dma.next = 2;
             }
-            0x8000..=0x9fff | 0xfe00..=0xfe9f | 0xff40..=0xff4b => {
+            0x8000..=0x9fff | 0xfe00..=0xfe9f | 0xff40..=0xff4b | 0xff4f | 0xff68..=0xff6b => {
                 self.ppu.write(addr, v, &mut self.iflag)
             }
+            0xff4d | 0xff51..=0xff56 | 0xff70 => self.color_write(addr, v),
             0xff80..=0xfffe => self.hram[addr as usize - 0xff80] = v,
             0xffff => self.ie = v,
             _ => {}

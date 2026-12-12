@@ -49,6 +49,7 @@ struct App {
     binding: Option<(bool, usize)>,
     texture: Option<TextureHandle>,
     previous: Vec<u8>,
+    previous_color: Vec<u16>,
     last_frame: u64,
     search: String,
     filter: usize,
@@ -111,6 +112,7 @@ impl App {
             binding: None,
             texture: None,
             previous: vec![0; 160 * 144],
+            previous_color: vec![0x7fff; 160 * 144],
             last_frame: u64::MAX,
             search: String::new(),
             filter: 0,
@@ -157,9 +159,6 @@ impl App {
                 Some(p) => storage::read(p, 8 * 1024 * 1024)?,
                 None => storage::STARFALL.to_vec(),
             };
-            if data.get(0x143) == Some(&0xc0) {
-                return Err("Color-only cartridge · DMG mode required".into());
-            }
             Machine::new(data)
         };
         let mut machine = match attempt() {
@@ -201,6 +200,9 @@ impl App {
         self.budget = 0.;
         self.devices.clear();
         self.previous.copy_from_slice(&self.machine.bus.ppu.frame);
+        if let Some(c) = &self.machine.bus.ppu.color {
+            self.previous_color.copy_from_slice(&c.frame);
+        }
         self.last_frame = u64::MAX;
         self.skip_break = true;
     }
