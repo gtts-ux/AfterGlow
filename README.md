@@ -8,6 +8,10 @@ A native Rust emulator for the original Game Boy and Game Boy Color. It opens di
 
 [Verification report](docs/REPORT.md) · [Architecture and acceptance criteria](docs/ARCHITECTURE.md) · [Game source](homebrew/starfall.asm) · [License notices](THIRD_PARTY.txt)
 
+## Game Boy Advance (early)
+
+Open a `.gba` cartridge to run it on Afterglow's own GBA core. No BIOS file is needed. **S** and **A** are the L and R shoulder buttons. Battery saves and save states work; only the two DirectSound channels are audible (the four Game Boy style channels are silent), there is no cartridge clock, and the debugger does not cover GBA games. Timing is approximate and only a handful of games have been tried.
+
 ## Play
 
 On an Intel Mac, extract **Afterglow-macOS-Intel.zip** and open **Afterglow.app**. The app is self-contained and can also be copied into Applications. The bundle is ad hoc signed locally and has no Apple notarization. If your system requires a different build, use the source instructions below.

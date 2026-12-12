@@ -1,0 +1,34 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test
+        run: cargo test --locked --release
+
+      - name: Build
+        run: cargo build --locked --release -p afterglow --bin afterglow
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist/Afterglow | Out-Null
+          Copy-Item target/release/afterglow.exe dist/Afterglow/Afterglow.exe
+          Copy-Item LICENSE, THIRD_PARTY.txt, desktop/assets/*-OFL.txt dist/Afterglow/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Afterglow-Windows-x64
+          path: dist/Afterglow
+          if-no-files-found: error

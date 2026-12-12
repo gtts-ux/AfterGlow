@@ -102,6 +102,16 @@ impl App {
                     self.transport(ui, sw, h - 62.);
                     if self.page == Page::Player {
                         self.display_panel(ui, sw + 28., h)
+                    } else if self.gba.is_some() {
+                        text(ui, sw + 28., 105., "Debugger", 20., TEXT);
+                        text(
+                            ui,
+                            sw + 28.,
+                            143.,
+                            "Available for Game Boy games only.",
+                            14.,
+                            MUTED,
+                        );
                     } else {
                         self.inspector(ui, rect(sw + 18., 85., sidebar - 36., h - 99.))
                     }
@@ -190,18 +200,49 @@ impl App {
         line(ui, 0., 67., w);
     }
     fn display_rect(&self, stage: Rect) -> Rect {
-        let fit = (stage.width() / 160.).min(stage.height() / 144.);
+        let native = self.screen_size();
+        let fit = (stage.width() / native.x).min(stage.height() / native.y);
         let scale = if self.cfg.scale == 0 || self.full {
             fit
         } else {
             fit.min(self.cfg.scale as f32)
         };
-        let size = vec2(160., 144.) * scale;
+        let size = native * scale;
         Rect::from_center_size(stage.center(), size)
     }
     fn screen(&mut self, ui: &Ui, stage: Rect) {
         let r = self.display_rect(stage);
-        let scale = r.width() / 160.;
+        if self.gba.is_some() {
+            self.gba_texture(ui.ctx());
+        } else {
+            self.game_boy_texture(ui, r.width() / 160.);
+        }
+        if !self.full {
+            for i in (0..10).rev() {
+                fill(
+                    ui,
+                    r.expand(i as f32 + 6.),
+                    9,
+                    Color32::from_black_alpha(12),
+                )
+            }
+            fill(ui, r.expand(8.), 9, rgb(0x090b0d));
+            outline(ui, r.expand(9.), 10, rgb(0x333a3c));
+        }
+        ui.painter().image(
+            self.texture.as_ref().unwrap().id(),
+            r,
+            rect(0., 0., 1., 1.),
+            Color32::WHITE,
+        );
+        if ui
+            .interact(r, Id::new("screen"), Sense::click())
+            .double_clicked()
+        {
+            self.fullscreen(ui.ctx())
+        }
+    }
+    fn game_boy_texture(&mut self, ui: &Ui, scale: f32) {
         let p = &self.machine.bus.ppu;
         let palette = PALETTES[self.cfg.palette].1.map(rgb);
         let key = (
@@ -281,30 +322,6 @@ impl App {
             }
             self.last_frame = p.frames;
             ui.data_mut(|d| d.insert_temp(id, key));
-        }
-        if !self.full {
-            for i in (0..10).rev() {
-                fill(
-                    ui,
-                    r.expand(i as f32 + 6.),
-                    9,
-                    Color32::from_black_alpha(12),
-                )
-            }
-            fill(ui, r.expand(8.), 9, rgb(0x090b0d));
-            outline(ui, r.expand(9.), 10, rgb(0x333a3c));
-        }
-        ui.painter().image(
-            self.texture.as_ref().unwrap().id(),
-            r,
-            rect(0., 0., 1., 1.),
-            Color32::WHITE,
-        );
-        if ui
-            .interact(r, Id::new("screen"), Sense::click())
-            .double_clicked()
-        {
-            self.fullscreen(ui.ctx())
         }
     }
     fn transport(&mut self, ui: &Ui, w: f32, y: f32) {
@@ -394,7 +411,9 @@ impl App {
     fn display_panel(&mut self, ui: &Ui, x: f32, h: f32) {
         let dy = ((h - 650.) / 170.).clamp(0., 1.);
         text(ui, x, 105., "Display", 20., TEXT);
-        let model = if self.machine.bus.is_color() {
+        let model = if self.gba.is_some() {
+            "GBA"
+        } else if self.machine.bus.is_color() {
             "CGB"
         } else {
             "DMG-01"
@@ -520,7 +539,7 @@ impl App {
                 ui,
                 x,
                 bottom - 8.,
-                if self.machine.bus.cart.battery {
+                if self.gba.is_some() || self.machine.bus.cart.battery {
                     "Automatic battery saves"
                 } else {
                     "Save states available"
@@ -599,6 +618,10 @@ impl App {
                             vec2(ui.available_width() - 12., 82.),
                             Sense::hover(),
                         );
+                        // Thousands of entries: lay out only the rows on screen.
+                        if !ui.is_rect_visible(r) {
+                            continue;
+                        }
                         fill(ui, r, 12, PANEL);
                         outline(ui, r, 12, LINE);
                         let y = r.center().y;
@@ -754,7 +777,7 @@ impl App {
 }
 
 /// Expand a Color palette entry to the display's eight bits per channel.
-fn rgb555(value: u16) -> Color32 {
+pub(crate) fn rgb555(value: u16) -> Color32 {
     let channel = |shift: u16| {
         let v = (value >> shift & 31) as u8;
         v << 3 | v >> 2

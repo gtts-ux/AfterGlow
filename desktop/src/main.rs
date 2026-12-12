@@ -2,6 +2,7 @@
 mod capture;
 mod debugger;
 mod devices;
+mod gba;
 mod icon;
 mod player;
 mod storage;
@@ -26,6 +27,8 @@ enum Page {
 
 struct App {
     machine: Machine,
+    /// Present while a Game Boy Advance cartridge is loaded.
+    gba: Option<Box<afterglow_gba::Gba>>,
     game: Game,
     cfg: Config,
     dir: PathBuf,
@@ -89,6 +92,7 @@ impl App {
         let now = Instant::now();
         let mut app = Self {
             machine,
+            gba: None,
             game,
             cfg,
             dir,
@@ -145,6 +149,9 @@ impl App {
             .join(format!("{:08x}-{}.ags", self.game.crc, self.cfg.slot))
     }
     fn persist(&mut self) -> Result<(), String> {
+        if self.gba.is_some() {
+            return self.persist_gba();
+        }
         if self.machine.bus.cart.battery {
             storage::write(
                 &self.battery_path(self.game.crc),
@@ -154,6 +161,13 @@ impl App {
         Ok(())
     }
     fn open(&mut self, path: Option<PathBuf>) {
+        if let Some(p) = path
+            .as_ref()
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gba")))
+        {
+            self.open_gba(p.clone());
+            return;
+        }
         let attempt = || -> Result<Machine, String> {
             let data = match &path {
                 Some(p) => storage::read(p, 8 * 1024 * 1024)?,
@@ -169,9 +183,13 @@ impl App {
             }
         };
         let mut game = Game::from(&machine, path);
-        if let Err(e) = self
-            .persist()
-            .and_then(|_| storage::load_battery(&mut machine, &self.battery_path(game.crc)))
+        // Leaving a GBA cartridge: its save is written before it is dropped.
+        let leaving = self.persist();
+        if leaving.is_ok() {
+            self.gba = None;
+        }
+        if let Err(e) =
+            leaving.and_then(|_| storage::load_battery(&mut machine, &self.battery_path(game.crc)))
         {
             self.notify(e);
             return;
@@ -207,6 +225,9 @@ impl App {
         self.skip_break = true;
     }
     fn reset(&mut self) {
+        if self.gba.is_some() {
+            return self.reset_gba();
+        }
         let data = self.machine.bus.cart.battery_data();
         let mut fresh = Machine::new(self.machine.bus.cart.rom.clone()).unwrap();
         if self.machine.bus.cart.battery {
@@ -222,6 +243,9 @@ impl App {
         self.notify("Cartridge reset");
     }
     fn state(&mut self, load: bool) {
+        if self.gba.is_some() {
+            return self.state_gba(load);
+        }
         let path = self.state_path();
         let result = if load {
             storage::read(&path, 1024 * 1024).and_then(|data| self.machine.load_state(&data))
@@ -253,6 +277,9 @@ impl App {
         self.last = Instant::now();
     }
     fn single(&mut self) {
+        if self.gba.is_some() {
+            return self.notify("Stepping is available for Game Boy games only");
+        }
         self.paused = true;
         self.devices.clear();
         self.debug.trace(&self.machine);
@@ -269,7 +296,7 @@ impl App {
     fn choose(&mut self) {
         self.devices.clear();
         if let Some(p) = rfd::FileDialog::new()
-            .add_filter("Game Boy", &["gb", "gbc", "bin"])
+            .add_filter("Game Boy", &["gb", "gbc", "gba", "bin"])
             .pick_file()
         {
             self.open(Some(p))
@@ -372,13 +399,33 @@ impl App {
             });
         }
         self.keys = mask;
-        self.machine.bus.set_keys(mask);
+        if let Some(machine) = &mut self.gba {
+            let mut keys = gba::buttons(mask);
+            if !typing && self.page == Page::Player {
+                for (key, bit) in gba::EXTRA_KEYS {
+                    if ctx.input(|i| i.key_down(key) && !i.modifiers.command) {
+                        keys |= bit;
+                    }
+                }
+            }
+            machine.bus.keys = keys;
+        } else {
+            self.machine.bus.set_keys(mask);
+        }
     }
     fn advance(&mut self, ctx: &Context) {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f64().min(0.1);
         self.last = now;
-        if self.running() {
+        if self.running() && self.gba.is_some() {
+            let speed = if self.fast || ctx.input(|i| i.key_down(Key::Tab)) {
+                4.
+            } else {
+                self.speed
+            };
+            self.advance_gba(dt, speed);
+            self.work += now.elapsed().as_secs_f64();
+        } else if self.running() {
             let speed = if self.fast || ctx.input(|i| i.key_down(Key::Tab)) {
                 4.
             } else {

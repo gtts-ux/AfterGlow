@@ -29,6 +29,7 @@ name = "afterglow"
 version = "0.2.0"
 dependencies = [
  "afterglow-core",
+ "afterglow-gba",
  "directories",
  "eframe",
  "png 0.17.16",
@@ -46,6 +47,15 @@ dependencies = [
  "crc32fast",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "afterglow-gba"
+version = "0.2.0"
+dependencies = [
+ "bincode",
+ "crc32fast",
+ "serde",
 ]
 
 [[package]]
