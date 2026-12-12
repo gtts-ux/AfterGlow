@@ -1,0 +1,4 @@
+    Checking afterglow-core v0.1.0 (./core)
+    Checking verify v0.1.0 (./verify)
+    Checking afterglow v0.1.0 (./desktop)
+    Finished `release` profile [optimized + debuginfo] target(s) in 2.73s

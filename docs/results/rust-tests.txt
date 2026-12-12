@@ -1,0 +1,112 @@
+   Compiling afterglow-core v0.1.0 (./core)
+   Compiling afterglow v0.1.0 (./desktop)
+   Compiling verify v0.1.0 (./verify)
+    Finished `release` profile [optimized + debuginfo] target(s) in 9.22s
+     Running unittests src/main.rs (target/release/build/afterglow/06a1ca150bf43a8a/out/afterglow-06a1ca150bf43a8a)
+
+running 7 tests
+test devices::tests::physical_controls_map_to_bus_bits_and_edge_events ... ok
+test devices::tests::downsampling_rejects_high_frequencies_and_normalizes_dc ... ok
+test icon::tests::transparent_corners_and_opaque_center ... ok
+test storage::tests::defaults_use_canonical_key_names_and_survive_serialization ... ok
+test devices::tests::drift_correction_keeps_fractional_phase_and_volume_fades_to_zero ... ok
+test devices::tests::stereo_rate_and_continuity_are_independent_of_chunk_size ... ok
+test storage::tests::replace_battery_save_and_reject_oversized_input ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/release/build/afterglow-core/ac249702d40597a2/out/afterglow_core-ac249702d40597a2)
+
+running 44 tests
+test apu::tests::dac_gate_does_not_follow_envelope_volume ... ok
+test apu::tests::length_enable_and_div_high_power_up ... ok
+test apu::tests::invalid_snapshot_counters_are_rejected ... ok
+test apu::tests::noise_short_and_long_sequences_and_hold ... ok
+test apu::tests::pulse_duty_and_phase_survive_retrigger ... ok
+test apu::tests::register_masks_and_dmg_power_off_writes ... ok
+test apu::tests::sweep_double_overflow_and_negate_exit ... ok
+test apu::tests::wave_first_fetch_and_access_window ... ok
+test apu::tests::wave_retrigger_copies_aligned_fetch_block ... ok
+test bus::tests::div_and_tac_falling_edge ... ok
+test bus::tests::dma_latency_echo_and_lockout ... ok
+test bus::tests::internal_and_external_serial ... ok
+test bus::tests::joypad_selection_and_edges ... ok
+test bus::tests::serial_resets_on_div_falling_edges ... ok
+test bus::tests::reload_collisions ... ok
+test bus::tests::tac_samples_pre_increment_divider_and_defers_reload ... ok
+test cartridge::save_validation::refuses_mismatched_metadata_or_windows ... ok
+test bus::tests::serial_transfer_phase_and_restart ... ok
+test cartridge::tests::header_validation ... ok
+test cartridge::tests::debugger_bank_follows_both_mbc1_windows ... ok
+test cartridge::tests::mbc1m_address_lines ... ok
+test cartridge::tests::mbc2_nibble_ram_and_address_decoder ... ok
+test cartridge::tests::mbc3_invalid_digits_wrap_without_carry ... ok
+test cartridge::tests::mbc1_modes_and_mirroring ... ok
+test cartridge::tests::mbc3_persistence_and_subsecond_phase ... ok
+test cartridge::tests::mbc3_latch_halt_and_sticky_carry ... ok
+test cartridge::tests::unbanked_sram_always_enabled ... ok
+test ppu::tests::disabled_lcd_latches_comparison ... ok
+test ppu::tests::disabling_window_drains_already_fetched_pixels ... ok
+test ppu::tests::exact_frame_period_and_early_ly_reset ... ok
+test apu::tests::machine_cycles_match_individual_dots_and_stereo_samples ... ok
+test ppu::tests::first_ten_sprites_count_even_when_offscreen ... ok
+test ppu::tests::scx_window_and_sprite_fetch_costs ... ok
+test ppu::tests::scy_between_bitplane_reads_mixes_two_rows ... ok
+test cartridge::tests::mbc5_nine_bit_rom_and_rumble_pin ... ok
+test ppu::tests::startup_and_bus_locks ... ok
+test ppu::tests::stat_is_an_edge_of_the_combined_sources ... ok
+test ppu::tests::signed_tiles_wrapped_scrolling_and_palette_write ... ok
+test ppu::tests::sprite_priority_before_bg_and_transparency ... ok
+test ppu::tests::tall_sprite_selects_even_tile_then_flips_both_axes ... ok
+test tests::corrupt_or_unrelated_snapshot_is_transactional ... ok
+test ppu::tests::window_only_advances_on_lines_that_trigger_it ... ok
+test tests::deterministic_resume ... ok
+test apu::tests::exact_sample_count_stereo_routing_and_high_pass ... ok
+
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/cpu.rs (target/release/build/afterglow-core/e83aaf7deb9d378b/out/cpu-e83aaf7deb9d378b)
+
+running 16 tests
+test ei_halt_returns_to_halt_if_already_pending ... ok
+test ei_then_di_cancels_but_second_ei_does_not_postpone ... ok
+test halt_bug_reuses_opcode_as_immediate ... ok
+test history_decode_keeps_operands_after_ram_rewrite ... ok
+test interrupt_is_resolved_between_stack_writes ... ok
+test later_request_wakes_halt_even_without_ime ... ok
+test every_cb_opcode ... ok
+test relative_disassembly_wraps_and_is_non_mutating ... ok
+test primary_timing_and_disassembly ... ok
+test stack_byte_order_and_pop_af_mask ... ok
+test signed_sp_boundaries ... ok
+test stop_entry_depends_on_wake_and_enabled_pending_interrupt ... ok
+test stop_freezes_divider_until_selected_button ... ok
+test decimal_adjust_for_all_bcd_pairs ... ok
+test state_roundtrip_during_ei_and_halt_bug ... ok
+test arithmetic_flags_all_operands_and_carry_inputs ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/gameplay.rs (target/release/build/afterglow-core/a6506452bee38047/out/gameplay-a6506452bee38047)
+
+running 3 tests
+test title_movement_and_chime ... ok
+test mid_note_snapshot_replays_same_picture_sound_and_machine ... ok
+test catch_miss_game_over_and_restart ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+
+     Running unittests src/main.rs (target/release/build/verify/d858048379946622/out/verify-d858048379946622)
+
+running 2 tests
+test tests::console_result_respects_map_selection_scrolling_and_visibility ... ok
+test tests::packed_gray_reference_compares_every_pixel_without_tolerance ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests afterglow_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

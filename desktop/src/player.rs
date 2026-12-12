@@ -1,0 +1,736 @@
+use super::*;
+const ACTIONS: [&str; 8] = ["Right", "Left", "Up", "Down", "A", "B", "Select", "Start"];
+fn key_label(s: &str) -> &str {
+    match s {
+        "ArrowLeft" => "Left",
+        "ArrowRight" => "Right",
+        "ArrowUp" => "Up",
+        "ArrowDown" => "Down",
+        _ => s,
+    }
+}
+
+impl App {
+    pub fn interface(&mut self, ui: &mut Ui) {
+        let w = ui.max_rect().width();
+        let h = ui.max_rect().height();
+        if self.full {
+            fill(ui, ui.max_rect(), 0, Color32::BLACK);
+            self.screen(ui, ui.max_rect());
+            if ui.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y < 65.))
+                && button(ui, rect(w - 158., 16., 140., 38.), "Exit fullscreen", false).clicked()
+            {
+                self.fullscreen(ui.ctx())
+            }
+        } else {
+            self.header(ui, w);
+            match self.page {
+                Page::Player | Page::Debugger => {
+                    let sidebar = if self.page == Page::Player {
+                        300.
+                    } else {
+                        438.
+                    };
+                    let sw = w - sidebar;
+                    let top = 68.;
+                    fill(ui, rect(sw, top, sidebar, h - top), 0, PANEL);
+                    fill(ui, rect(sw, top, 1., h - top), 0, LINE);
+                    let active = self.running();
+                    ui.painter().circle_filled(
+                        pos2(32., 101.),
+                        4.,
+                        if active { ACCENT } else { rgb(0xffbf72) },
+                    );
+                    label_fit(
+                        ui,
+                        rect(46., 82., sw - 286., 38.),
+                        &self.game.title,
+                        19.,
+                        TEXT,
+                    );
+                    let stat = if active
+                        && self.fps == 0.
+                        && self.measure.elapsed().as_secs() < 1
+                        && self.core_ms == 0.
+                    {
+                        "— FPS".into()
+                    } else if active {
+                        format!("{:.2} FPS", self.fps)
+                    } else {
+                        "PAUSED".into()
+                    };
+                    mono(
+                        ui,
+                        sw - 218.,
+                        101.,
+                        stat,
+                        13.,
+                        if active { ACCENT } else { rgb(0xffbf72) },
+                    );
+                    mono(
+                        ui,
+                        sw - 114.,
+                        101.,
+                        format!("{:.2} ms", self.core_ms),
+                        13.,
+                        MUTED,
+                    );
+                    let stage = rect(22., 132., sw - 44., h - 242.);
+                    let mut mesh = Mesh::default();
+                    for (pos, color) in [
+                        (stage.left_top(), rgb(0x161b1c)),
+                        (stage.right_top(), rgb(0x161b1c)),
+                        (stage.left_bottom(), BG),
+                        (stage.right_bottom(), BG),
+                    ] {
+                        mesh.colored_vertex(pos, color)
+                    }
+                    mesh.add_triangle(0, 1, 2);
+                    mesh.add_triangle(1, 2, 3);
+                    ui.painter().add(mesh);
+                    let covered = self.display_rect(stage).expand(6.);
+                    for i in 0..(stage.width() / 18.) as usize {
+                        for j in 0..(stage.height() / 18.) as usize {
+                            let dot = stage.min + vec2(9. + i as f32 * 18., 9. + j as f32 * 18.);
+                            if covered.contains(dot) {
+                                continue;
+                            }
+                            ui.painter().circle_filled(dot, 0.8, rgb(0x292d30));
+                        }
+                    }
+                    self.screen(ui, stage);
+                    self.transport(ui, sw, h - 62.);
+                    if self.page == Page::Player {
+                        self.display_panel(ui, sw + 28., h)
+                    } else {
+                        self.inspector(ui, rect(sw + 18., 85., sidebar - 36., h - 99.))
+                    }
+                }
+                Page::Library => self.library(ui, w, h),
+                Page::Controls => self.controls(ui, w, h),
+            }
+        }
+        if let Some((msg, time)) = &self.status {
+            if time.elapsed().as_secs_f32() < 3. {
+                let r = rect(
+                    w / 2. - (w * 0.4).min(325.),
+                    h - 65.,
+                    (w * 0.8).min(650.),
+                    46.,
+                );
+                let painter = ui
+                    .ctx()
+                    .layer_painter(LayerId::new(Order::Tooltip, Id::new("notice")));
+                painter.rect_filled(r, 10, INK);
+                painter.rect_stroke(r, 10, Stroke::new(1_f32, ACCENT), StrokeKind::Inside);
+                painter.with_clip_rect(r.shrink(5.)).text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    msg,
+                    FontId::proportional(14.),
+                    ACCENT,
+                );
+            } else {
+                self.status = None
+            }
+        }
+        if ui.input(|i| !i.raw.hovered_files.is_empty()) {
+            let r = ui.max_rect().shrink(14.);
+            fill(ui, r, 18, Color32::from_black_alpha(230));
+            outline(ui, r, 18, ACCENT);
+            center(ui, r, "Drop a Game Boy ROM to play", 28., ACCENT);
+        }
+    }
+    fn header(&mut self, ui: &Ui, w: f32) {
+        fill(ui, rect(0., 0., w, 68.), 0, PANEL);
+        mark(ui, 26., 23.);
+        text(ui, 67., 34., "Afterglow", 22., TEXT);
+        let mut x = w / 2. - 225.;
+        for (page, id, title, width) in [
+            (Page::Player, "screen", "Player", 96.),
+            (Page::Library, "library", "Library", 98.),
+            (Page::Debugger, "code", "Debugger", 122.),
+            (Page::Controls, "keys", "Controls", 111.),
+        ] {
+            let r = rect(x, 15., width, 38.);
+            let a = hit(ui, r);
+            if a.clicked() && self.page != page {
+                self.page = page;
+                self.binding = None;
+                self.save_config();
+                self.last = Instant::now();
+            }
+            let on = self.page == page;
+            let t = ui.ctx().animate_bool(a.id.with("tab"), on);
+            fill(
+                ui,
+                r,
+                9,
+                Color32::from_white_alpha(if a.hovered() { 9 } else { (t * 6.) as u8 }),
+            );
+            let c = if on {
+                ACCENT
+            } else if a.hovered() {
+                TEXT
+            } else {
+                MUTED
+            };
+            glyph(ui, pos2(x + 20., 34.), id, c);
+            text(ui, x + 39., 34., title, 14., c);
+            x += width + 5.;
+        }
+        let r = rect(w - 159., 15., 133., 38.);
+        let a = hit(ui, r).on_hover_text("Open cartridge  ·  ⌘ / Ctrl O");
+        fill(ui, r, 9, if a.hovered() { rgb(0xd0ffa4) } else { ACCENT });
+        glyph(ui, pos2(r.left() + 22., 34.), "plus", INK);
+        text(ui, r.left() + 40., 34., "Open ROM", 15., INK);
+        if a.clicked() {
+            self.choose()
+        }
+        line(ui, 0., 67., w);
+    }
+    fn display_rect(&self, stage: Rect) -> Rect {
+        let fit = (stage.width() / 160.).min(stage.height() / 144.);
+        let scale = if self.cfg.scale == 0 || self.full {
+            fit
+        } else {
+            fit.min(self.cfg.scale as f32)
+        };
+        let size = vec2(160., 144.) * scale;
+        Rect::from_center_size(stage.center(), size)
+    }
+    fn screen(&mut self, ui: &Ui, stage: Rect) {
+        let r = self.display_rect(stage);
+        let scale = r.width() / 160.;
+        let p = &self.machine.bus.ppu;
+        let palette = PALETTES[self.cfg.palette].1.map(rgb);
+        let key = (
+            p.frames,
+            self.cfg.palette,
+            self.cfg.grid && scale >= 2.,
+            self.cfg.lcd,
+            p.read(0xff40) & 0x80,
+        );
+        let id = Id::new("texture state");
+        let prior = ui.data(|d| d.get_temp::<(u64, usize, bool, bool, u8)>(id));
+        // The LCD can present the same image indefinitely. Skip conversion
+        // and texture uploads for repeat frames with unchanged display settings.
+        let same_display =
+            prior.is_some_and(|old| (old.1, old.2, old.3, old.4) == (key.1, key.2, key.3, key.4));
+        if self.last_frame != u64::MAX
+            && self.last_frame != p.frames
+            && same_display
+            && !self.cfg.lcd
+            && self.previous == p.frame
+        {
+            self.last_frame = p.frames;
+            ui.data_mut(|d| d.insert_temp(id, key));
+        } else if self.texture.is_none() || self.last_frame != p.frames || prior != Some(key) {
+            let k = if self.cfg.grid && scale >= 2. { 4 } else { 1 };
+            let mut image = ColorImage::new([160 * k, 144 * k], Color32::BLACK);
+            for (i, &shade) in p.frame.iter().enumerate() {
+                let mut color = palette[shade as usize];
+                if self.cfg.lcd {
+                    let old = palette[self.previous[i] as usize];
+                    let mix = |a: u8, b: u8| ((a as u16 * 4 + b as u16) / 5) as u8;
+                    color = Color32::from_rgb(
+                        mix(color.r(), old.r()),
+                        mix(color.g(), old.g()),
+                        mix(color.b(), old.b()),
+                    );
+                    if i / 160 % 2 != 0 {
+                        color = color.gamma_multiply(0.94)
+                    }
+                }
+                if k == 1 {
+                    image.pixels[i] = color
+                } else {
+                    let dim = Color32::from_rgb(
+                        (color.r() as f32 * 0.80) as u8,
+                        (color.g() as f32 * 0.8) as u8,
+                        (color.b() as f32 * 0.8) as u8,
+                    );
+                    for j in 0..k {
+                        let start = (i / 160 * k + j) * 160 * k + (i % 160) * k;
+                        image.pixels[start..start + 4].copy_from_slice(&if j == 3 {
+                            [dim; 4]
+                        } else {
+                            [color, color, color, dim]
+                        });
+                    }
+                }
+            }
+            if let Some(t) = &mut self.texture {
+                t.set(image, TextureOptions::NEAREST)
+            } else {
+                self.texture = Some(ui.ctx().load_texture("LCD", image, TextureOptions::NEAREST))
+            }
+            self.previous.copy_from_slice(&p.frame);
+            self.last_frame = p.frames;
+            ui.data_mut(|d| d.insert_temp(id, key));
+        }
+        if !self.full {
+            for i in (0..10).rev() {
+                fill(
+                    ui,
+                    r.expand(i as f32 + 6.),
+                    9,
+                    Color32::from_black_alpha(12),
+                )
+            }
+            fill(ui, r.expand(8.), 9, rgb(0x090b0d));
+            outline(ui, r.expand(9.), 10, rgb(0x333a3c));
+        }
+        ui.painter().image(
+            self.texture.as_ref().unwrap().id(),
+            r,
+            rect(0., 0., 1., 1.),
+            Color32::WHITE,
+        );
+        if ui
+            .interact(r, Id::new("screen"), Sense::click())
+            .double_clicked()
+        {
+            self.fullscreen(ui.ctx())
+        }
+    }
+    fn transport(&mut self, ui: &Ui, w: f32, y: f32) {
+        let wide = w >= 604.;
+        let width = if wide { 546. } else { 440. };
+        let x = (w - width) / 2.;
+        fill(ui, rect(x, y - 30., width, 60.), 15, BOX);
+        outline(ui, rect(x, y - 30., width, 60.), 15, LINE);
+        let box_at = |dx| rect(x + dx, y - 21., 42., 42.);
+        if tool(ui, box_at(9.), "reset", "Reset cartridge", false) {
+            self.reset()
+        }
+        if tool(
+            ui,
+            box_at(54.),
+            if self.paused { "play" } else { "pause" },
+            "Pause or resume  ·  Space",
+            true,
+        ) {
+            self.pause()
+        }
+        if tool(
+            ui,
+            box_at(99.),
+            "fast",
+            "Fast forward 4×  ·  Hold Tab",
+            self.fast,
+        ) {
+            self.fast = !self.fast
+        }
+        fill(ui, rect(x + 151., y - 12., 1., 24.), 0, LINE);
+        if tool(ui, box_at(163.), "save", "Save state  ·  F5", false) {
+            self.state(false)
+        }
+        if tool(ui, box_at(205.), "load", "Load state  ·  F8", false) {
+            self.state(true)
+        }
+        if button(
+            ui,
+            rect(x + 250., y - 16., 66., 32.),
+            &format!("Slot {}", self.cfg.slot),
+            false,
+        )
+        .on_hover_text("Cycle save slot 1–9")
+        .clicked()
+        {
+            self.cfg.slot = self.cfg.slot % 9 + 1
+        }
+        fill(ui, rect(x + 327., y - 12., 1., 24.), 0, LINE);
+        if tool(
+            ui,
+            box_at(335.),
+            if self.cfg.muted || self.cfg.volume == 0. {
+                "mute"
+            } else {
+                "sound"
+            },
+            if self.devices.audio_ok() {
+                "Mute or unmute"
+            } else {
+                "No audio device available"
+            },
+            false,
+        ) {
+            self.cfg.muted = !self.cfg.muted
+        }
+        if wide {
+            let track = rect(x + 381., y - 12., 95., 24.);
+            let response = ui
+                .interact(track, Id::new("volume"), Sense::click_and_drag())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.cfg.volume = ((pos.x - track.left()) / 95.).clamp(0., 1.);
+                self.cfg.muted = false
+            }
+            response.on_hover_text(format!("Volume  ·  {:.0}%", self.cfg.volume * 100.));
+            let amount = if self.cfg.muted { 0. } else { self.cfg.volume };
+            fill(ui, rect(track.left(), y - 2., 95., 4.), 2, rgb(0x51555a));
+            fill(ui, rect(track.left(), y - 2., 95. * amount, 4.), 2, ACCENT);
+            ui.painter()
+                .circle_filled(pos2(track.left() + 95. * amount, y), 5., TEXT);
+        }
+        if tool(ui, box_at(width - 52.), "full", "Fullscreen  ·  F11", false) {
+            self.fullscreen(ui.ctx())
+        }
+    }
+    fn display_panel(&mut self, ui: &Ui, x: f32, h: f32) {
+        let dy = ((h - 650.) / 170.).clamp(0., 1.);
+        text(ui, x, 105., "Display", 20., TEXT);
+        mono(ui, x + 176., 106., "DMG-01", 13., MUTED);
+        let y = 143. + dy * 6.;
+        text(ui, x, y, "Color palette", 14., MUTED);
+        let step = 49. + dy * 9.;
+        for (i, (name, shades)) in PALETTES.iter().enumerate() {
+            let tx = x + (i % 2) as f32 * 126.;
+            let ty = y + 17. + (i / 2) as f32 * step;
+            let r = rect(tx, ty, 118., step - 6.);
+            let a = hit(ui, r);
+            if a.clicked() {
+                self.cfg.palette = i;
+            }
+            let on = i == self.cfg.palette;
+            fill(
+                ui,
+                r,
+                8,
+                if on {
+                    rgb(0x26312a)
+                } else if a.hovered() {
+                    LINE
+                } else {
+                    BOX
+                },
+            );
+            if on {
+                outline(ui, r, 8, ACCENT)
+            }
+            for (j, &color) in shades.iter().enumerate() {
+                fill(
+                    ui,
+                    rect(tx + 9. + j as f32 * 25., ty + 7., 25., 10. + 3. * dy),
+                    1,
+                    rgb(color),
+                )
+            }
+            center(
+                ui,
+                rect(tx, ty + 18. + dy * 4., 118., 21. + dy * 3.),
+                name,
+                13.,
+                if on { ACCENT } else { TEXT },
+            );
+        }
+        let sy = y + 3. * step + 36. + 8. * dy;
+        text(ui, x, sy, "Scale", 14., MUTED);
+        for (i, v) in [0, 1, 2, 3, 4].into_iter().enumerate() {
+            let label = if v == 0 {
+                "Fit".into()
+            } else {
+                format!("{v}×")
+            };
+            if button(
+                ui,
+                rect(x + 50. * i as f32, sy + 16., 44., 31.),
+                &label,
+                self.cfg.scale == v,
+            )
+            .clicked()
+            {
+                self.cfg.scale = v
+            }
+        }
+        toggle(ui, x, sy + 74. + dy * 5., "Pixel grid", &mut self.cfg.grid);
+        toggle(
+            ui,
+            x,
+            sy + 110. + dy * 8.,
+            "LCD persistence",
+            &mut self.cfg.lcd,
+        );
+        let speed_y = sy + 163. + 24. * dy;
+        line(ui, x, speed_y - 28., 244.);
+        text(ui, x, speed_y, "Emulation speed", 15., TEXT);
+        for (i, v) in [0.5, 1., 2., 3., 4.].into_iter().enumerate() {
+            if button(
+                ui,
+                rect(x + 50. * i as f32, speed_y + 20., 44., 32.),
+                &format!("{v}×"),
+                self.speed == v && !self.fast,
+            )
+            .clicked()
+            {
+                self.speed = v;
+                self.fast = false
+            }
+        }
+        if h >= 775. {
+            line(ui, x, speed_y + 78., 244.);
+            text(ui, x, speed_y + 106., "Cartridge", 15., TEXT);
+            let meta = format!("{}  ·  {} KiB", self.game.mapper, self.game.size);
+            mono(ui, x, speed_y + 132., meta, 13., MUTED);
+        }
+        let bottom = h - 46.;
+        if self.game.path.is_none() {
+            text(
+                ui,
+                x,
+                bottom - 10.,
+                "Catch the stars with your boat.",
+                14.,
+                TEXT,
+            );
+            text(
+                ui,
+                x,
+                bottom + 12.,
+                format!(
+                    "{} to start   ·   {} / {} to steer",
+                    key_label(&self.cfg.keys[7]),
+                    key_label(&self.cfg.keys[1]),
+                    key_label(&self.cfg.keys[0])
+                ),
+                13.,
+                MUTED,
+            );
+        } else {
+            text(
+                ui,
+                x,
+                bottom - 8.,
+                if self.machine.bus.cart.battery {
+                    "Automatic battery saves"
+                } else {
+                    "Save states available"
+                },
+                14.,
+                TEXT,
+            );
+            mono(
+                ui,
+                x,
+                bottom + 14.,
+                format!("CRC32   {:08X}", self.game.crc),
+                13.,
+                MUTED,
+            );
+        }
+    }
+    fn library(&mut self, ui: &mut Ui, w: f32, h: f32) {
+        let x = (w * 0.08).round();
+        let right = w - x;
+        text(ui, x, 129., "ROM library", 30., TEXT);
+        text(
+            ui,
+            x,
+            166.,
+            "Drop a cartridge here or open a local file.",
+            15.,
+            MUTED,
+        );
+        let search = rect(x, 205., right - x - 340., 40.);
+        fill(ui, search, 9, BOX);
+        let response = ui.put(
+            search,
+            TextEdit::singleline(&mut self.search)
+                .frame(false)
+                .desired_width(search.width() - 24.)
+                .hint_text("Search games…")
+                .margin(vec2(12., 9.)),
+        );
+        outline(
+            ui,
+            search,
+            9,
+            if response.has_focus() { ACCENT } else { LINE },
+        );
+        for (i, title) in ["All", "Favorites", "Battery"].iter().enumerate() {
+            if button(
+                ui,
+                rect(right - 315. + i as f32 * 107., 205., 100., 40.),
+                title,
+                self.filter == i,
+            )
+            .clicked()
+            {
+                self.filter = i
+            }
+        }
+        let mut action = None;
+        let mut remove = None;
+        let mut dirty = false;
+        let query = self.search.to_lowercase();
+        ui.scope_builder(
+            UiBuilder::new().max_rect(rect(x, 274., right - x, h - 302.)),
+            |ui| {
+                ScrollArea::vertical().show(ui, |ui| {
+                    let mut count = 0;
+                    for (idx, g) in self.cfg.games.iter_mut().enumerate() {
+                        if !g.title.to_lowercase().contains(&query)
+                            || (self.filter == 1 && !g.favorite)
+                            || (self.filter == 2 && !g.battery)
+                        {
+                            continue;
+                        }
+                        count += 1;
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width() - 12., 82.),
+                            Sense::hover(),
+                        );
+                        fill(ui, r, 12, PANEL);
+                        outline(ui, r, 12, LINE);
+                        let y = r.center().y;
+                        let a = hit(ui, rect(x + 8., y - 23., 44., 46.))
+                            .on_hover_text("Toggle favorite");
+                        glyph(
+                            ui,
+                            a.rect.center(),
+                            "star",
+                            if g.favorite || a.hovered() {
+                                ACCENT
+                            } else {
+                                MUTED
+                            },
+                        );
+                        if a.clicked() {
+                            g.favorite = !g.favorite;
+                            dirty = true
+                        }
+                        label_fit(
+                            ui,
+                            rect(x + 64., y - 27., r.width() - 340., 28.),
+                            &g.title,
+                            19.,
+                            TEXT,
+                        );
+                        mono(
+                            ui,
+                            x + 65.,
+                            y + 15.,
+                            format!("{}  ·  {} KiB  ·  {:08X}", g.mapper, g.size, g.crc),
+                            13.,
+                            MUTED,
+                        );
+                        if g.path.is_some()
+                            && button(
+                                ui,
+                                rect(r.right() - 226., y - 18., 96., 36.),
+                                "Remove",
+                                false,
+                            )
+                            .on_hover_text("Remove from list only")
+                            .clicked()
+                        {
+                            remove = Some(idx)
+                        }
+                        if button(
+                            ui,
+                            rect(r.right() - 116., y - 18., 98., 36.),
+                            if g.crc == self.game.crc {
+                                "Resume"
+                            } else {
+                                "Play"
+                            },
+                            true,
+                        )
+                        .clicked()
+                        {
+                            action = Some((g.crc, g.path.clone()))
+                        }
+                    }
+                    if count == 0 {
+                        text(ui, x + 5., 315., "No matching cartridges", 16., MUTED)
+                    }
+                });
+            },
+        );
+        if let Some(i) = remove {
+            self.cfg.games.remove(i);
+            dirty = true
+        }
+        if dirty {
+            self.save_config()
+        }
+        if let Some((crc, path)) = action {
+            if crc == self.game.crc {
+                self.page = Page::Player;
+                self.paused = false;
+                self.reset_clock()
+            } else {
+                self.open(path)
+            }
+        }
+    }
+    fn controls(&mut self, ui: &Ui, w: f32, h: f32) {
+        let x = (w - 770.) / 2.;
+        let step = ((h - 262.) / 8.).min(58.);
+        text(ui, x, 123., "Controls", 29., TEXT);
+        text(
+            ui,
+            x,
+            159.,
+            "Select a binding, then press a key or controller button. Escape cancels.",
+            15.,
+            MUTED,
+        );
+        if button(
+            ui,
+            rect(x + 618., 108., 152., 37.),
+            "Restore defaults",
+            false,
+        )
+        .clicked()
+        {
+            self.cfg.keys = Config::default().keys;
+            self.cfg.pad = devices::default_pad();
+            self.binding = None;
+            self.save_config();
+        }
+        text(ui, x, 209., "Game Boy", 15., MUTED);
+        text(ui, x + 180., 209., "Keyboard", 15., MUTED);
+        label_fit(
+            ui,
+            rect(x + 458., 190., 310., 38.),
+            &self
+                .devices
+                .controller_name()
+                .unwrap_or_else(|| "Controller  ·  Disconnected".into()),
+            15.,
+            MUTED,
+        );
+        for (i, name) in ACTIONS.iter().enumerate() {
+            let y = 226. + step * i as f32;
+            line(ui, x, y, 770.);
+            let active = self.keys & (1 << i) != 0;
+            text(
+                ui,
+                x + 5.,
+                y + step / 2.,
+                name,
+                16.,
+                if active { ACCENT } else { TEXT },
+            );
+            for (pad, px, s) in [
+                (false, x + 180., key_label(&self.cfg.keys[i])),
+                (true, x + 458., self.cfg.pad[i].as_str()),
+            ] {
+                let waiting = self.binding == Some((pad, i));
+                if button(
+                    ui,
+                    rect(px, y + 6., 245., step - 12.),
+                    if waiting { "Listening…" } else { s },
+                    waiting,
+                )
+                .clicked()
+                {
+                    self.binding = if waiting { None } else { Some((pad, i)) };
+                }
+            }
+        }
+        mono(ui,x,h-26.,"Space  Pause     Tab  4×     F5  Save     F8  Restore     F10  Step     F11  Fullscreen",13.,MUTED);
+    }
+}

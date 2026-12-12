@@ -1,0 +1,3 @@
+10 0000 (STOP), expected PC EB23 cycles [(Some(60194), Some(16), "r-m"), (Some(60194), Some(16), "---"), (Some(60194), Some(16), "---")], got Cpu { a: 209, f: 80, b: 116, c: 173, d: 202, e: 52, h: 93, l: 19, sp: 23090, pc: 60196, ime: false, halted: false, stopped: true, locked: false, enable_pending: false, halt_bug: false } cycles [(60194, 16, "r-m"), (0, 0, "---"), (0, 0, "---")]
+sm83-main/v1/10.json failed 1000 cases
+499000 / 500000 passed, 1000 failed

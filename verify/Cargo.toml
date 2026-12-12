@@ -1,0 +1,8 @@
+[package]
+name = "verify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+afterglow-core.workspace = true
+png = "0.17"

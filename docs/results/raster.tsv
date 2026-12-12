@@ -1,0 +1,25 @@
+PASS	m2_win_en_toggle.gb	0 of 23040 pixels differ  LD B,B at 0653  frame 14
+PASS	m3_bgp_change.gb	0 of 23040 pixels differ  LD B,B at 0626  frame 11
+PASS	m3_bgp_change_sprites.gb	0 of 23040 pixels differ  LD B,B at 064B  frame 12
+FAIL	m3_lcdc_bg_en_change.gb	4 of 23040 pixels differ  LD B,B at 064F  frame 13
+PASS	m3_lcdc_bg_map_change.gb	0 of 23040 pixels differ  LD B,B at 0655  frame 12
+FAIL	m3_lcdc_obj_en_change.gb	2 of 23040 pixels differ  LD B,B at 0636  frame 11
+FAIL	m3_lcdc_obj_en_change_variant.gb	98 of 23040 pixels differ  LD B,B at 0635  frame 11
+FAIL	m3_lcdc_obj_size_change.gb	43 of 23040 pixels differ  LD B,B at 063C  frame 13
+FAIL	m3_lcdc_obj_size_change_scx.gb	30 of 23040 pixels differ  LD B,B at 063C  frame 13
+PASS	m3_lcdc_tile_sel_change.gb	0 of 23040 pixels differ  LD B,B at 0658  frame 12
+PASS	m3_lcdc_tile_sel_win_change.gb	0 of 23040 pixels differ  LD B,B at 0660  frame 12
+PASS	m3_lcdc_win_en_change_multiple.gb	0 of 23040 pixels differ  LD B,B at 0654  frame 14
+FAIL	m3_lcdc_win_en_change_multiple_wx.gb	148 of 23040 pixels differ  LD B,B at 065B  frame 12
+PASS	m3_lcdc_win_map_change.gb	0 of 23040 pixels differ  LD B,B at 065D  frame 12
+PASS	m3_obp0_change.gb	0 of 23040 pixels differ  LD B,B at 0636  frame 11
+PASS	m3_scx_high_5_bits.gb	0 of 23040 pixels differ  LD B,B at 064C  frame 13
+PASS	m3_scx_low_3_bits.gb	0 of 23040 pixels differ  LD B,B at 0647  frame 12
+PASS	m3_scy_change.gb	0 of 23040 pixels differ  LD B,B at 064E  frame 13
+PASS	m3_window_timing.gb	0 of 23040 pixels differ  LD B,B at 065A  frame 12
+PASS	m3_window_timing_wx_0.gb	0 of 23040 pixels differ  LD B,B at 0653  frame 12
+PASS	m3_wx_4_change.gb	0 of 23040 pixels differ  LD B,B at 0651  frame 14
+FAIL	m3_wx_4_change_sprites.gb	2 of 23040 pixels differ  LD B,B at 0650  frame 16
+PASS	m3_wx_5_change.gb	0 of 23040 pixels differ  LD B,B at 0646  frame 7
+FAIL	m3_wx_6_change.gb	66 of 23040 pixels differ  LD B,B at 0646  frame 7
+Passed 16/24

@@ -1,0 +1,35 @@
+     Basic tests      
+RTC on          PASS  PASS
+Tick        1000.0ms  PASS
+RTC off         PASS  PASS
+Register writes:      
+                PASS  PASS
+Seconds increment:    
+                PASS  PASS
+Rollovers       PASS  PASS
+Overflow        PASS  PASS
+Overflow stickiness:  
+                PASS  PASS
+      * Return        
+     Range tests      
+All bits clear  PASS  PASS
+All bits set    PASS  PASS
+Valid bits      PASS  PASS
+Invalid value tick:   
+                PASS  PASS
+Invalid rollovers:    
+                PASS  PASS
+High minutes    PASS  PASS
+High hours      PASS  PASS
+      * Return        
+  Sub-second writes   
+RTCS/500    1000.0ms  PASS
+RTCS/900    1000.0ms  PASS
+RTCM/50       50.0ms  PASS
+RTCM/600     600.0ms  PASS
+RTCH/200     200.0ms  PASS
+RTCDL/800    800.0ms  PASS
+RTCDH/300    300.0ms  PASS
+RTC off/400  400.0ms  PASS
+      * Return        
+Passed 23 RTC tests

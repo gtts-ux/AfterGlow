@@ -1,0 +1,10 @@
+ 12   paddle X  24   ball ( 50, 106)   brick tiles 66   LCD CRC32 5a93952d
+ 28   paddle X  40   ball ( 66,  90)   brick tiles 66   LCD CRC32 a6fff47b
+ 65   paddle X  16   ball (103,  91)   brick tiles 64   LCD CRC32 e3ba2047
+Hold Right
+120   paddle X  71   ball ( 64, 142)   brick tiles 64   LCD CRC32 b818e74d
+Release all buttons
+120   paddle X  16   ball ( 64, 146)   brick tiles 64   LCD CRC32 1f19d28b
+Keep holding Right
+160   paddle X 104   ball ( 24, 102)   brick tiles 64   LCD CRC32 9f0c22af
+Passed paddle motion, edge limits, brick removal and hit versus miss

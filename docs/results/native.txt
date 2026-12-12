@@ -1,0 +1,3 @@
+Window created
+Native run: 478 LCD frames in 8.0028s = 59.729 FPS, core 1.158 ms/frame, audio true (queue 41.98 ms)
+Native smoke checks passed including drop, breakpoint and state restoration

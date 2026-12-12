@@ -1,0 +1,12 @@
+PASS	homebrew/Starfall.gb	126403200 clocks in 2.0727s, 868.44 frames/s, 14.54x native, 1796 LCD frames
+Passed 1/1
+PASS	dmg-acid2/dmg-acid2.gb	126403200 clocks in 2.1411s, 840.67 frames/s, 14.08x native, 1792 LCD frames
+Passed 1/1
+PASS	homebrew/Starfall.gb	126403200 clocks in 2.0718s, 868.82 frames/s, 14.55x native, 1796 LCD frames
+Passed 1/1
+PASS	dmg-acid2/dmg-acid2.gb	126403200 clocks in 2.0386s, 882.97 frames/s, 14.78x native, 1792 LCD frames
+Passed 1/1
+PASS	homebrew/Starfall.gb	126403200 clocks in 2.0379s, 883.24 frames/s, 14.79x native, 1796 LCD frames
+Passed 1/1
+PASS	dmg-acid2/dmg-acid2.gb	126403200 clocks in 2.3861s, 754.38 frames/s, 12.63x native, 1792 LCD frames
+Passed 1/1
