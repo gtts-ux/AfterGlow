@@ -1,0 +1,79 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test
+        run: cargo test --locked --release
+
+      - name: Build
+        run: cargo build --locked --release -p afterglow --bin afterglow
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist/Afterglow | Out-Null
+          Copy-Item target/release/afterglow.exe dist/Afterglow/Afterglow.exe
+          Copy-Item LICENSE, THIRD_PARTY.txt, desktop/assets/*-OFL.txt dist/Afterglow/
+          Compress-Archive dist/Afterglow dist/Afterglow-Windows-x64.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Afterglow-Windows-x64
+          path: dist/Afterglow-Windows-x64.zip
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15-intel
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test
+        run: cargo test --locked --release
+
+      - name: Package
+        run: |
+          sh scripts/package-macos.sh dist/Afterglow.app
+          ditto -c -k --keepParent dist/Afterglow.app dist/Afterglow-macOS-Intel.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Afterglow-macOS-Intel
+          path: dist/Afterglow-macOS-Intel.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/SHA256SUMS.txt \
+            --verify-tag --title "Afterglow ${GITHUB_REF_NAME#v}" --notes-file docs/RELEASE_NOTES.md

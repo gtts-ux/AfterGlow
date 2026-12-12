@@ -1,8 +1,8 @@
 # Afterglow
 
-A native Rust emulator for the original Game Boy and Game Boy Color. It opens directly into **Starfall**, an original 32 KiB game with source included. No ROM download or boot image is needed.
+A native Rust emulator for the Game Boy, Game Boy Color and (early) Game Boy Advance. It opens directly into **Starfall**, an original 32 KiB game with source included. No ROM download or boot image is needed.
 
-[Download for Intel Mac](https://github.com/gtts-ux/AfterGlow/releases/download/v0.2.0/Afterglow-macOS-Intel.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.2.0)
+[Download for Intel Mac](https://github.com/gtts-ux/AfterGlow/releases/download/v0.3.0/Afterglow-macOS-Intel.zip) · [Download for Windows](https://github.com/gtts-ux/AfterGlow/releases/download/v0.3.0/Afterglow-Windows-x64.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.3.0)
 
 ![Afterglow running Starfall](docs/screenshots/Player.png)
 
@@ -14,13 +14,13 @@ Open a `.gba` cartridge to run it on Afterglow's own GBA core. No BIOS file is n
 
 ## Play
 
-On an Intel Mac, extract **Afterglow-macOS-Intel.zip** and open **Afterglow.app**. The app is self-contained and can also be copied into Applications. The bundle is ad hoc signed locally and has no Apple notarization. If your system requires a different build, use the source instructions below.
+On 64-bit Windows, extract **Afterglow-Windows-x64.zip** and run **Afterglow.exe**. It is unsigned, so Windows may ask you to confirm. On an Intel Mac, extract **Afterglow-macOS-Intel.zip** and open **Afterglow.app**. The app is self-contained and can also be copied into Applications. The bundle is ad hoc signed locally and has no Apple notarization. If your system requires a different build, use the source instructions below.
 
 Press **Enter** or **X**. Use **Left** and **Right** to steer the boat under the falling stars. Each catch scores a point. Three misses return you to the title. The game runs on the same emulated CPU, LCD, audio circuit and joypad used for external cartridges.
 
 Use **Open ROM** or drag a local file into the window. The library stores file paths and lets you search names, mark favorites and filter by battery support. Removing an entry leaves the file and saves intact. Library and Controls suspend play. Returning to Player or Debugger continues from the current state unless you paused it.
 
-The file picker accepts uncompressed `.gb`, `.gbc` and `.bin` files. Use cartridges you have permission to run. Cartridges that declare Color support run in color; the rest run as on the original Game Boy. Color support is new: its sound follows original Game Boy behavior, the debugger’s graphics views stay monochrome, and the fast serial clock and infrared port are not emulated. Supported controllers include ROM only, fixed RAM, MBC1, MBC2, MBC3 with optional clock, and MBC5 with optional rumble. Unsupported mapper and size codes produce an error.
+The file picker accepts uncompressed `.gb`, `.gbc`, `.gba` and `.bin` files. Use cartridges you have permission to run. Cartridges that declare Color support run in color; the rest run as on the original Game Boy. Color support is new: its sound follows original Game Boy behavior, the debugger’s graphics views stay monochrome, and the fast serial clock and infrared port are not emulated. Supported controllers include ROM only, fixed RAM, MBC1, MBC2, MBC3 with optional clock, and MBC5 with optional rumble. Unsupported mapper and size codes produce an error.
 
 | Action | Default |
 | --- | --- |
@@ -66,7 +66,7 @@ cargo run --release --locked -p afterglow
 cargo run --release --locked -p afterglow -- homebrew/Starfall.gb
 ```
 
-The executable is `target/release/afterglow` or `target\release\afterglow.exe` with the default Cargo target directory. The Linux and Windows build paths have not been verified on those systems. To build a macOS application for your host architecture, run the following in a fresh destination.
+The executable is `target/release/afterglow` or `target\release\afterglow.exe` with the default Cargo target directory. GitHub Actions tests and builds on Windows; the Windows app has not been tried by hand. The Linux build has not been verified. To build a macOS application for your host architecture, run the following in a fresh destination.
 
 ```sh
 scripts/package-macos.sh dist/Afterglow.app

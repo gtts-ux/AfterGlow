@@ -9,7 +9,7 @@ pub const EXTRA_KEYS: [(Key, u16); 2] = [(Key::S, 1 << 8), (Key::A, 1 << 9)];
 /// Game Boy binding order (Right Left Up Down A B Select Start) to the GBA
 /// register order (A B Select Start Right Left Up Down).
 pub fn buttons(mask: u8) -> u16 {
-    ((mask >> 4) | (mask << 4)) as u16
+    u16::from(mask.rotate_left(4))
 }
 
 impl App {

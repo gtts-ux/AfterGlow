@@ -1,6 +1,10 @@
 //! Game Boy Advance machine. All host time and input enter through explicit
 //! calls, as in the Game Boy core.
 
+// Register and layer numbers are the hardware's own names, so loops over
+// them read better than iterator chains.
+#![allow(clippy::needless_range_loop)]
+
 mod bios;
 pub mod bus;
 pub mod cpu;
