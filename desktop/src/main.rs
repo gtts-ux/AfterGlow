@@ -15,6 +15,7 @@ mod storage;
 mod style;
 mod timeline;
 mod video;
+mod wheel;
 
 use afterglow_core::{Machine, HZ};
 use eframe::egui::*;
@@ -68,6 +69,7 @@ struct App {
     search: String,
     filter: usize,
     shelf: shelf::Shelf,
+    wheel: wheel::Setup,
     capture: Option<capture::Run>,
     skip_break: bool,
     timeline: timeline::Timeline,
@@ -139,6 +141,7 @@ impl App {
             search: String::new(),
             filter: 0,
             shelf: Default::default(),
+            wheel: Default::default(),
             capture,
             skip_break: false,
             timeline: Default::default(),
@@ -427,6 +430,13 @@ impl App {
                     }
                 }
             });
+        }
+        if wheel::ENABLED && !typing && matches!(self.page, Page::Player | Page::Debugger) {
+            let frame = match &self.gba {
+                Some(gba) => gba.bus.frames,
+                None => self.machine.bus.ppu.frames,
+            };
+            mask |= wheel::mask(&self.cfg.wheel, &self.devices.axes(), frame);
         }
         self.keys = mask;
         if let Some(machine) = &mut self.gba {

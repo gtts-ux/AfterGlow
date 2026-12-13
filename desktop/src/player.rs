@@ -555,7 +555,11 @@ impl App {
             ui,
             x,
             159.,
-            "Select a binding, then press a key or controller button. Escape cancels.",
+            if self.wheel.open {
+                "Teach Afterglow your wheel and pedals."
+            } else {
+                "Select a binding, then press a key or controller button. Escape cancels."
+            },
             15.,
             colors.muted,
         );
@@ -571,8 +575,20 @@ impl App {
             self.cfg.pad = devices::default_pad();
             self.cfg.shoulder_keys = Config::default().shoulder_keys;
             self.cfg.shoulder_pad = Config::default().shoulder_pad;
+            self.cfg.wheel = Default::default();
             self.binding = None;
             self.save_config();
+        }
+        if wheel::ENABLED {
+            let label = if self.wheel.open { "Buttons" } else { "Wheel" };
+            if button(ui, rect(x + 494., 108., 114., 37.), label, false).clicked() {
+                self.wheel.open = !self.wheel.open;
+                self.binding = None;
+            }
+            if self.wheel.open {
+                self.wheel_controls(ui, x);
+                return;
+            }
         }
         let system = if gba { "Game Boy Advance" } else { "Game Boy" };
         text(ui, x, 209., system, 15., colors.muted);

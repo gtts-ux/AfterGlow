@@ -1,21 +1,18 @@
-Afterglow 0.6.0 turns the library into a shelf of **game disks**.
+Afterglow 0.7.0 adds **steering wheel and pedal** support. This version is for **Windows only**.
 
-## Downloads
+## Download
 
-- **Windows x64** — Extract `Afterglow-Windows-x64.zip` and open `Afterglow.exe`. The executable is unsigned.
-- **Intel Mac** — Extract `Afterglow-macOS-Intel.zip` and open `Afterglow.app`. The bundle is ad hoc signed and has no Apple notarization.
+- **Windows x64** — Extract `Afterglow-Windows-x64.zip` and open `Afterglow.exe`. The executable is unsigned. Verify it with `SHA256SUMS.txt`.
+- **Intel Mac** — stay on [0.6.0](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.6.0).
 
-Quit any older copy before opening this version. The archives include Starfall, an original Game Boy game. You can verify both downloads with `SHA256SUMS.txt`.
+## Wheel and pedals
 
-## Library
-
-- Your games are disks in a row, with the chosen one large in the middle. Yellow for Game Boy, blue for Game Boy Color, purple for Game Boy Advance.
-- Turn a disk over for its plate: title picture, console, size, saves, cartridge type and ID, with **Play**, **Favorite** and **Remove**.
-- Browse with the arrow keys, the scroll wheel or a click. Search, and filter by console, favorites or battery saves.
-- Pictures are captured from each game the first time you pass it, which takes a few seconds. Cartridge files carry no icons, so some games show a menu or a logo.
+- Set them up under **Controls → Wheel**: steering, gas and brake.
+- A partly turned wheel or half-pressed pedal pulses its button, since the games only know pressed or released. Gas is A, brake is B.
+- Made with the Moza R12 and CRP2 pedals in mind; other wheels that Windows sees as a joystick should work the same way.
 
 ## Known limitations
 
-GBA support remains experimental, with approximate timing and partial audio. Rewind is keyboard-only. Run-ahead uses extra CPU time and its effect on end-to-end input latency has not been measured. Manual checks were performed on an Intel Mac.
+This has not yet been tried with a real wheel. There is no force feedback, and wheel buttons are not used. GBA support remains experimental.
 
-[Settings and PXS guide](https://github.com/gtts-ux/AfterGlow/blob/v0.6.0/docs/SETTINGS.md)
+[Settings guide](https://github.com/gtts-ux/AfterGlow/blob/v0.7.0-windows/docs/SETTINGS.md)

@@ -1,4 +1,4 @@
-# Afterglow 0.6.0 · Settings and PXS
+# Afterglow 0.7.0 · Settings and PXS
 
 **13 December 2026**
 
@@ -101,3 +101,9 @@ See the [verification log](results/0.4.0.txt) for timings, hashes and signing ch
 The library shows your games as disks in a row, with the chosen one large in the middle. Use ← and →, the arrows, the scroll wheel or a click to move along it; Page Up, Page Down, Home and End jump further. Click the large disk or press Space to turn it over and see the console, size, cartridge type, save support and ID, with Play, Favorite and Remove. Enter plays and F marks a favorite. Search and the All, Favorites, GB, GBC, GBA and Battery filters narrow the row.
 
 Cartridge files carry no icon. Each picture is captured by running the game silently from the start for about half a minute of game time, which takes a few seconds, and is kept in the `art` folder beside the library. It is usually the title screen, but some games give a menu or a logo. Delete a picture from that folder to have it made again.
+
+## Wheel and pedals (Windows only)
+
+Open **Controls → Wheel**. Set up the wheel base in the maker's software first (Moza Pit House for Moza), then start Afterglow. For each of Steering, Gas and Brake, press **Set**, move only that control to its far end, and press **Done**. For steering, turn right as far as you want to count as full lock; 90 to 180 degrees feels natural. The bar shows what Afterglow reads.
+
+Games on these consoles only know whether a button is pressed. A half-turned wheel or half-pressed pedal therefore holds its button half of the time, in short pulses. Steering presses Left or Right, gas presses A and brake presses B, in every game. There is no force feedback. Wheel buttons are not used; keep the keyboard or a gamepad for Start and Select.

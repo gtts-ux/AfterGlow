@@ -47,6 +47,7 @@ pub struct Config {
     /// Game Boy Advance L and R. Kept apart so older settings files still load.
     pub shoulder_keys: [String; 2],
     pub shoulder_pad: [String; 2],
+    pub wheel: crate::wheel::WheelMap,
     pub palette: usize,
     pub volume: f32,
     pub grid: bool,
@@ -88,6 +89,7 @@ impl Default for Config {
             pad: devices::default_pad(),
             shoulder_keys: ["A", "S"].map(String::from),
             shoulder_pad: ["LB", "RB"].map(String::from),
+            wheel: Default::default(),
             palette: 0,
             volume: 0.65,
             grid: false,

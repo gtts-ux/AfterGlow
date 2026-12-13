@@ -3,7 +3,8 @@
 use sdl2::{
     audio::{AudioQueue, AudioSpecDesired, AudioStatus},
     controller::{Axis, Button, GameController},
-    GameControllerSubsystem, Sdl,
+    joystick::Joystick,
+    GameControllerSubsystem, JoystickSubsystem, Sdl,
 };
 use std::time::{Duration, Instant};
 
@@ -206,6 +207,10 @@ pub struct Backend {
     previous: u32,
     rescan: Instant,
     rumbling: Option<Instant>,
+    /// Wheels and pedals, read as plain joysticks.
+    joysticks: Option<JoystickSubsystem>,
+    sticks: Vec<Joystick>,
+    recount: Instant,
     sdl: Option<Sdl>,
 }
 
@@ -247,6 +252,12 @@ impl Backend {
             previous: 0,
             rescan: now,
             rumbling: None,
+            joysticks: sdl
+                .as_ref()
+                .filter(|_| crate::wheel::ENABLED)
+                .and_then(|s| s.joystick().ok()),
+            sticks: Vec::new(),
+            recount: now,
             sdl,
         }
     }
@@ -280,6 +291,37 @@ impl Backend {
 
     pub fn controller_name(&self) -> Option<String> {
         self.pad.as_ref().map(GameController::name)
+    }
+
+    /// Every axis of every joystick. Call after `poll`, which updates them.
+    fn axes(&mut self) -> (Vec<String>, Vec<Reading>) {
+        let Some(subsystem) = &self.joysticks else {
+            return Default::default();
+        };
+        let now = Instant::now();
+        if now >= self.recount || self.sticks.iter().any(|j| !j.attached()) {
+            self.recount = now + Duration::from_secs(2);
+            let count = subsystem.num_joysticks().unwrap_or(0);
+            if count as usize != self.sticks.len() || self.sticks.iter().any(|j| !j.attached()) {
+                self.sticks = (0..count).filter_map(|i| subsystem.open(i).ok()).collect();
+            }
+        }
+        let names = self.sticks.iter().map(Joystick::name).collect();
+        let readings = self
+            .sticks
+            .iter()
+            .flat_map(|stick| {
+                let device = stick.guid().string();
+                (0..stick.num_axes()).filter_map(move |axis| {
+                    Some(Reading {
+                        device: device.clone(),
+                        axis,
+                        value: stick.axis(axis).ok()?,
+                    })
+                })
+            })
+            .collect();
+        (names, readings)
     }
 
     pub fn rumble(&mut self, on: bool) {
@@ -369,6 +411,7 @@ impl Backend {
 // SDL controller drivers can drive a nested run loop on macOS. All SDL handles
 // live and die on one dedicated thread. The UI exchanges reusable sample buffers
 // and never blocks on a device scan or keeps an unbounded queue of old audio.
+use crate::wheel::Reading;
 use std::sync::{
     mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender},
     Arc, Mutex,
@@ -378,6 +421,8 @@ use std::thread::{self, JoinHandle};
 #[derive(Default)]
 struct Status {
     controller: Option<String>,
+    sticks: Vec<String>,
+    axes: Vec<Reading>,
     held: u32,
     audio: bool,
     queue: f32,
@@ -407,11 +452,14 @@ impl Devices {
                 loop {
                     let data = rx.recv_timeout(Duration::from_millis(6));
                     let held = backend.poll();
+                    let (sticks, axes) = backend.axes();
                     let mut status = target.lock().unwrap();
                     if status.done {
                         break;
                     }
                     status.held = held;
+                    status.sticks = sticks;
+                    status.axes = axes;
                     if backend.pad.is_some() != status.controller.is_some() {
                         status.controller = backend.controller_name()
                     }
@@ -474,6 +522,12 @@ impl Devices {
     }
     pub fn controller_name(&self) -> Option<String> {
         self.shared.lock().unwrap().controller.clone()
+    }
+    pub fn sticks(&self) -> Vec<String> {
+        self.shared.lock().unwrap().sticks.clone()
+    }
+    pub fn axes(&self) -> Vec<Reading> {
+        self.shared.lock().unwrap().axes.clone()
     }
     pub fn audio(&mut self, samples: &mut Vec<f32>, speed: f32, gain: f32) {
         if samples.is_empty() {
