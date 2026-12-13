@@ -1,6 +1,9 @@
-//! Pixel Expansion System. Each pass inserts one sample between neighboring
-//! texels in both axes. Original LCD samples stay at even coordinates.
+//! Pixel Expansion System. Smooth and Crisp insert samples between dots.
+//! Clean and Detail reconstruct cells centered on the original LCD dots.
 use eframe::egui::{Color32, ColorImage};
+mod detail;
+
+pub(crate) const DETAIL: usize = 3;
 
 /// Expand only the displayed image. A second pass also interpolates the
 /// pixels introduced by the first, so every fourth sample is still original.
@@ -43,6 +46,7 @@ pub(crate) fn expand_style(
     match style {
         1 => expand_crisp(source, factor),
         2 => expand_clean(source, shades, factor),
+        DETAIL => detail::expand(source, shades, factor),
         _ => expand(source, factor),
     }
 }
@@ -99,8 +103,10 @@ fn double_clean(
     let band = |first: usize, out: &mut [Color32], mut out_shades: Option<&mut [u8]>| {
         let rows = out.len() / (4 * width);
         for y in first as isize..(first + rows) as isize {
+            let row = (y as usize - first) * 4 * width;
+            let (top, bottom) = out[row..row + 4 * width].split_at_mut(2 * width);
             for x in 0..width as isize {
-                let e = at(x, y);
+                let e = y as usize * width + x as usize;
                 let (a, b, c) = (at(x - 1, y - 1), at(x, y - 1), at(x + 1, y - 1));
                 let (d, f) = (at(x - 1, y), at(x + 1, y));
                 let (g, h, i) = (at(x - 1, y + 1), at(x, y + 1), at(x + 1, y + 1));
@@ -108,7 +114,27 @@ fn double_clean(
                 let mut quarters = [e; 4];
                 // Every rule copies one of the four side neighbors. Without an
                 // edge toward any of them, the cell cannot change shape.
-                if [b, d, f, h].iter().any(|&n| edge(e, n)) {
+                let color = pixels[e];
+                let col = 2 * x as usize;
+                // The second pass mostly sees soft shading. Once the four sides
+                // are known to be soft, none of the outline rules can apply.
+                let [sb, sd, sf, sh] = [b, d, f, h].map(|n| !edge(e, n));
+                if sb && sd && sf && sh && shades.is_none() {
+                    let [va, vb, vc, vd, vf, vg, vh, vi] =
+                        [a, b, c, d, f, g, h, i].map(|n| pixels[n]);
+                    let soft = |v| if contrast(color, v) < EDGE { v } else { color };
+                    let [tl, tr, bl, br] = blend_cell(
+                        color,
+                        [vb, vd, vf, vh],
+                        [soft(va), soft(vc), soft(vg), soft(vi)],
+                    );
+                    top[col] = tl;
+                    top[col + 1] = tr;
+                    bottom[col] = bl;
+                    bottom[col + 1] = br;
+                    continue;
+                }
+                if !(sb && sd && sf && sh) {
                     let (p, s) = (at(x, y - 2), at(x, y + 2));
                     let (q, r) = (at(x - 2, y), at(x + 2, y));
                     let ne = |a, b| !same(a, b);
@@ -320,54 +346,69 @@ fn double_clean(
 
                 // Fill the cell. A quarter that stays with its dot leans a quarter
                 // of the way toward soft neighbors on its own two sides.
-                let color = pixels[e];
                 let mut values = [color; 4];
-                // Shaded screens have no soft steps, and flat areas nothing to blend.
-                if shades.is_none() && [a, b, c, d, f, g, h, i].iter().any(|&n| pixels[n] != color)
-                {
+                if shades.is_none() {
                     let soft = |n: usize| contrast(color, pixels[n]) < EDGE;
                     let near = |n: usize, yes: bool| if yes { pixels[n] } else { color };
-                    let [sb, sd, sf, sh] = [b, d, f, h].map(soft);
                     let (vb, vd) = (near(b, sb), near(d, sd));
                     let (vf, vh) = (near(f, sf), near(h, sh));
                     let corner = |n, two_sides: bool| near(n, two_sides && soft(n));
-                    values = [
-                        lean(color, vb, vd, corner(a, sb && sd)),
-                        lean(color, vb, vf, corner(c, sb && sf)),
-                        lean(color, vh, vd, corner(g, sh && sd)),
-                        lean(color, vh, vf, corner(i, sh && sf)),
-                    ];
+                    values = blend_cell(
+                        color,
+                        [vb, vd, vf, vh],
+                        [
+                            corner(a, sb && sd),
+                            corner(c, sb && sf),
+                            corner(g, sh && sd),
+                            corner(i, sh && sf),
+                        ],
+                    );
                 }
-                let cell = 4 * (e - e % width - first * width) + 2 * (e % width);
                 for (quarter, mut from) in quarters.into_iter().enumerate() {
-                    let at_out = cell + quarter % 2 + quarter / 2 * 2 * width;
-                    out[at_out] = if from != e && edge(e, from) {
+                    let at_out = col + quarter % 2;
+                    let dest = if quarter < 2 {
+                        &mut top[at_out]
+                    } else {
+                        &mut bottom[at_out]
+                    };
+                    *dest = if from != e && edge(e, from) {
                         pixels[from]
                     } else {
                         from = e;
                         values[quarter]
                     };
                     if let (Some(result), Some(shades)) = (&mut out_shades, shades) {
-                        result[at_out] = shades[from];
+                        result[row + at_out + quarter / 2 * 2 * width] = shades[from];
                     }
                 }
             }
         }
     };
 
-    // Large frames are split into bands of rows, one per thread.
+    render_bands(&mut result, result_shades.as_deref_mut(), 2, band);
+    (result, result_shades)
+}
+
+/// Divide work between up to four CPU cores. Each band owns complete
+/// output cells and can read the entire source, including across seams.
+fn render_bands(
+    result: &mut ColorImage,
+    result_shades: Option<&mut [u8]>,
+    factor: usize,
+    band: impl Fn(usize, &mut [Color32], Option<&mut [u8]>) + Sync,
+) {
+    let width = result.width() / factor;
+    let height = result.height() / factor;
     let threads = if width * height < 4096 {
         1
     } else {
         std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
     };
     let rows = height.div_ceil(threads);
-    let mut shade_bands = result_shades
-        .as_mut()
-        .map(|s| s.chunks_mut(rows * 4 * width));
+    let len = rows * factor * result.width();
+    let mut shade_bands = result_shades.map(|s| s.chunks_mut(len));
     std::thread::scope(|scope| {
-        let mut bands = result.pixels.chunks_mut(rows * 4 * width).enumerate();
-        // The last band runs here, so small frames spawn nothing.
+        let mut bands = result.pixels.chunks_mut(len).enumerate();
         let own = bands.next_back();
         for (n, out) in bands {
             let shades = shade_bands.as_mut().and_then(Iterator::next);
@@ -378,23 +419,158 @@ fn double_clean(
             band(n * rows, out, shade_bands.as_mut().and_then(Iterator::next));
         }
     });
-    (result, result_shades)
 }
 
-/// The sample a quarter of a dot away from `dot` toward two of its sides:
-/// 9, 3, 3 and 1 sixteenths of each channel, rounding halves up.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Clarity {
+    Off,
+    On,
+    Adaptive,
+}
+
+/// Clarity: push each dot away from the average brightness around it, so that
+/// distant shapes stand out from what is behind them. `expanded` is `source`
+/// already expanded by `factor`; the edges it chose are kept.
+pub(crate) fn clarity(source: &ColorImage, expanded: &mut ColorImage, factor: usize) {
+    apply_clarity::<false>(source, expanded, factor);
+}
+
+pub(crate) fn adaptive_clarity(source: &ColorImage, expanded: &mut ColorImage, factor: usize) {
+    apply_clarity::<true>(source, expanded, factor);
+}
+
+fn apply_clarity<const ADAPTIVE: bool>(
+    source: &ColorImage,
+    expanded: &mut ColorImage,
+    factor: usize,
+) {
+    /// How far around a dot counts as its surroundings.
+    const RADIUS: usize = 4;
+    /// Eighths of the difference from the surroundings that are added again.
+    const STRENGTH: i32 = 6;
+    /// Differences up to this are grain, and stay as they are.
+    const NOISE: i32 = 4;
+    let [w, h] = source.size;
+    let luma: Vec<i32> = source
+        .pixels
+        .iter()
+        .map(|c| (2 * i32::from(c.r()) + 5 * i32::from(c.g()) + i32::from(c.b())) / 8)
+        .collect();
+    // Sums above and left of each point, for a quick average of any box.
+    let mut sums = vec![0i32; (w + 1) * (h + 1)];
+    for y in 0..h {
+        let mut row = 0;
+        for x in 0..w {
+            row += luma[y * w + x];
+            sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row;
+        }
+    }
+    let width = w * factor;
+    for y in 0..h {
+        for x in 0..w {
+            let (left, right) = (x.saturating_sub(RADIUS), (x + RADIUS + 1).min(w));
+            let (top, bottom) = (y.saturating_sub(RADIUS), (y + RADIUS + 1).min(h));
+            let at = |x: usize, y: usize| sums[y * (w + 1) + x];
+            let total = at(right, bottom) - at(left, bottom) - at(right, top) + at(left, top);
+            let mean = total / ((right - left) * (bottom - top)) as i32;
+            let value = luma[y * w + x];
+            let apart = value - mean;
+            // Leave faint grain alone instead of making it louder.
+            let apart = apart.signum() * (apart.abs() - NOISE).max(0);
+            let mut shift = (apart * STRENGTH / 8).clamp(-40, 40);
+            if ADAPTIVE && shift != 0 {
+                // A faint shape benefits from contrast. Busy texture and hard
+                // outlines already have it. Fade the boost out as the local
+                // brightness differences grow from 16 to 64 (out of 255).
+                let i = y * w + x;
+                let diff = |j: usize| (value - luma[j]).abs();
+                let horizontal = diff(i - usize::from(x > 0)) + diff(i + usize::from(x + 1 < w));
+                let vertical = diff(y.saturating_sub(1) * w + x) + diff((y + 1).min(h - 1) * w + x);
+                let detail = ((horizontal + vertical) / 4).max(apart.abs());
+                shift = shift * (64 - detail).clamp(0, 48) / 48;
+            }
+            if shift == 0 {
+                continue;
+            }
+            for row in 0..factor {
+                let start = (y * factor + row) * width + x * factor;
+                let span = &mut expanded.pixels[start..start + factor];
+                if ADAPTIVE {
+                    for color in span {
+                        // Leave at least half the headroom in every channel.
+                        // A shared shift preserves RGB differences even when
+                        // Clean copied a neighbor into part of this cell.
+                        let [r, g, b, _] = color.to_array();
+                        let room = if shift > 0 {
+                            255 - r.max(g).max(b)
+                        } else {
+                            r.min(g).min(b)
+                        };
+                        let delta = shift.signum() * shift.abs().min(i32::from(room / 2));
+                        let add = |v: u8| (i32::from(v) + delta) as u8;
+                        *color = Color32::from_rgb(add(r), add(g), add(b));
+                    }
+                } else {
+                    shift_span(span, shift as i8);
+                }
+            }
+        }
+    }
+}
+
 #[inline]
-fn lean(dot: Color32, side: Color32, other: Color32, diagonal: Color32) -> Color32 {
-    // Give each channel 16 bits so all four can be weighted at once.
-    const BYTES: u64 = 0x00ff_00ff_00ff_00ff;
-    let wide = |c: Color32| {
-        let c = u64::from(u32::from_le_bytes(c.to_array()));
-        (c | c << 24) & BYTES
+fn shift_span(span: &mut [Color32], shift: i8) {
+    #[cfg(target_arch = "x86_64")]
+    if let Ok(four) = <&mut [Color32; 4]>::try_from(&mut *span) {
+        use std::arch::x86_64::*;
+        // SAFETY: SSE2 is baseline on x86-64. Four repr(C) RGBA byte
+        // arrays fill exactly 16 bytes. These loads and stores allow any
+        // alignment. The renderer always writes opaque output here.
+        unsafe {
+            let at = four.as_mut_ptr().cast::<__m128i>();
+            let src = _mm_loadu_si128(at);
+            let amount = _mm_set1_epi8(shift.unsigned_abs() as i8);
+            let dst = if shift < 0 {
+                _mm_subs_epu8(src, amount)
+            } else {
+                _mm_adds_epu8(src, amount)
+            };
+            _mm_storeu_si128(at, _mm_or_si128(dst, _mm_set1_epi32(0xff00_0000u32 as i32)));
+        }
+        return;
+    }
+    for c in span {
+        let add = |v: u8| v.saturating_add_signed(shift);
+        *c = Color32::from_rgb(add(c.r()), add(c.g()), add(c.b()));
+    }
+}
+
+/// Keep each channel in its own 16-bit lane through the weighted sum.
+#[inline]
+fn wide(c: Color32) -> u64 {
+    let c = u64::from(u32::from_le_bytes(c.to_array()));
+    (c | c << 24) & 0x00ff_00ff_00ff_00ff
+}
+
+/// Each quarter uses weights 9, 3, 3 and 1. Share the center and side
+/// terms across the cell and round only after adding the diagonal.
+#[inline]
+fn blend_cell(dot: Color32, sides: [Color32; 4], corners: [Color32; 4]) -> [Color32; 4] {
+    let base = 9 * wide(dot) + 0x0008_0008_0008_0008;
+    let [up, left, right, down] = sides.map(|s| 3 * wide(s));
+    let up = base + up;
+    let down = base + down;
+    let finish = |sides: u64, diag| {
+        let mean: u64 = ((sides + wide(diag)) >> 4) & 0x00ff_00ff_00ff_00ffu64;
+        let [r, g, b, a] = ((mean | mean >> 24) as u32).to_le_bytes();
+        Color32::from_rgba_premultiplied(r, g, b, a)
     };
-    let sum = 9 * wide(dot) + 3 * (wide(side) + wide(other)) + wide(diagonal);
-    let mean = ((sum + 0x0008_0008_0008_0008) >> 4) & BYTES;
-    let [r, g, b, a] = ((mean | mean >> 24) as u32).to_le_bytes();
-    Color32::from_rgba_premultiplied(r, g, b, a)
+    [
+        finish(up + left, corners[0]),
+        finish(up + right, corners[1]),
+        finish(down + left, corners[2]),
+        finish(down + right, corners[3]),
+    ]
 }
 
 fn expand_with<const CRISP: bool>(source: &ColorImage, factor: usize) -> ColorImage {
@@ -562,6 +738,20 @@ fn surrounding_contrast(
 }
 
 #[inline]
+#[cfg(target_arch = "x86_64")]
+fn contrast(a: Color32, b: Color32) -> u16 {
+    use std::arch::x86_64::{_mm_cvtsi128_si32, _mm_cvtsi32_si128, _mm_sad_epu8};
+    // SAFETY: SSE2 is baseline on x86-64. The upper bytes are zero, so
+    // the low sum is exactly the four unsigned channel differences.
+    unsafe {
+        let a = _mm_cvtsi32_si128(i32::from_ne_bytes(a.to_array()));
+        let b = _mm_cvtsi32_si128(i32::from_ne_bytes(b.to_array()));
+        _mm_cvtsi128_si32(_mm_sad_epu8(a, b)) as u16
+    }
+}
+
+#[inline]
+#[cfg(not(target_arch = "x86_64"))]
 fn contrast(a: Color32, b: Color32) -> u16 {
     u16::from(a.r().abs_diff(b.r()))
         + u16::from(a.g().abs_diff(b.g()))
@@ -586,6 +776,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clarity_separates_a_faint_shape_and_leaves_flat_colour_alone() {
+        let back = Color32::from_rgb(180, 150, 90);
+        let mut source = ColorImage::new([16, 16], back);
+        let mut plain = expand_clean(&source, None, 4);
+        let flat = plain.clone();
+        clarity(&source, &mut plain, 4);
+        assert!(plain == flat);
+        let shape = Color32::from_rgb(205, 175, 115);
+        for y in 7..9 {
+            for x in 7..9 {
+                source[(x, y)] = shape;
+            }
+        }
+        let mut output = expand_clean(&source, None, 4);
+        clarity(&source, &mut output, 4);
+        assert!(
+            output[(30, 30)].g() > shape.g(),
+            "the shape stands out more"
+        );
+        assert_eq!(output[(0, 0)], back, "far from it nothing changes");
+    }
+
+    #[test]
     fn packed_blend_matches_each_channel_for_all_byte_pairs() {
         for a in 0..=u8::MAX {
             for b in 0..=u8::MAX {
@@ -601,25 +814,71 @@ mod tests {
     }
 
     #[test]
-    fn packed_lean_matches_each_channel() {
+    fn packed_cell_matches_scalar_weights_for_all_quarters() {
         let color = |i: u32| {
             let [r, g, b, a] = i.wrapping_mul(2_654_435_761).to_le_bytes();
             Color32::from_rgba_premultiplied(r, g, b, a)
         };
-        let extremes = [Color32::TRANSPARENT, Color32::WHITE];
-        let samples: Vec<_> = extremes.into_iter().chain((1..40).map(color)).collect();
-        for (n, &dot) in samples.iter().enumerate() {
-            for &side in &samples {
-                let other = samples[(n * 7 + 3) % samples.len()];
-                for &diagonal in &samples {
-                    let expected: [u8; 4] = std::array::from_fn(|i| {
-                        let sum = 9 * u16::from(dot[i])
-                            + 3 * (u16::from(side[i]) + u16::from(other[i]))
-                            + u16::from(diagonal[i]);
-                        ((sum + 8) / 16) as u8
-                    });
-                    assert_eq!(lean(dot, side, other, diagonal).to_array(), expected);
+        for n in 0..4096 {
+            let dot = color(n);
+            let sides = [1, 2, 3, 4].map(|i| color(n + i));
+            let corners = [5, 6, 7, 8].map(|i| color(n + i));
+            let actual = blend_cell(dot, sides, corners);
+            for (q, (i, j)) in [(0, 1), (0, 2), (3, 1), (3, 2)].into_iter().enumerate() {
+                let expected = std::array::from_fn(|k| {
+                    let sum = 9 * u16::from(dot[k])
+                        + 3 * (u16::from(sides[i][k]) + u16::from(sides[j][k]))
+                        + u16::from(corners[q][k]);
+                    ((sum + 8) / 16) as u8
+                });
+                assert_eq!(actual[q].to_array(), expected);
+            }
+            let expected: u16 = (0..4)
+                .map(|k| u16::from(dot[k].abs_diff(sides[1][k])))
+                .sum();
+            assert_eq!(contrast(dot, sides[1]), expected);
+        }
+    }
+
+    #[test]
+    fn clarity_shifts_match_scalar_clamping_at_both_scales() {
+        for shift in -40i8..=40 {
+            for x in 0..=u8::MAX {
+                let pixel = |v: u8| Color32::from_rgb(v, !v, v.rotate_left(3));
+                let input = [0, 1, 2, 3, 4, 5].map(|n| pixel(x.wrapping_add(n)));
+                for factor in [2, 4] {
+                    let mut row = input;
+                    shift_span(&mut row[1..factor + 1], shift);
+                    assert_eq!(row[0], input[0]);
+                    assert_eq!(row[factor + 1], input[factor + 1]);
+                    for i in 1..=factor {
+                        let add = |c: u8| (i16::from(c) + i16::from(shift)).clamp(0, 255) as u8;
+                        let [r, g, b, _] = input[i].to_array();
+                        assert_eq!(row[i], Color32::from_rgb(add(r), add(g), add(b)));
+                    }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_clarity_preserves_headroom_and_tapers_strong_edges() {
+        let mut source = ColorImage::new([9, 9], Color32::from_gray(128));
+        source[(4, 4)] = Color32::from_gray(145);
+        source[(0, 0)] = Color32::from_gray(248);
+        source[(8, 8)] = Color32::from_gray(6);
+        for factor in [2, 4] {
+            let base = expand_clean(&source, None, factor);
+            let mut image = base.clone();
+            adaptive_clarity(&source, &mut image, factor);
+            assert!(image[(4 * factor, 4 * factor)].r() > base[(4 * factor, 4 * factor)].r());
+            assert_eq!(image[(0, 0)], base[(0, 0)]);
+            assert_eq!(
+                image[(8 * factor, 8 * factor)],
+                base[(8 * factor, 8 * factor)]
+            );
+            for c in image.pixels {
+                assert!((1..255).contains(&c.r()));
             }
         }
     }

@@ -1,4 +1,4 @@
-# Afterglow 0.4 · Settings and PXS
+# Afterglow 0.5.0 · Settings and PXS
 
 **13 December 2026**
 
@@ -12,7 +12,19 @@ Pick Graphite, Midnight, [Ember](screenshots/Ember.png) or [Paper](screenshots/P
 
 Drag the slider to select a whole number from 30 to 240 or click a preset. **Maximum FPS** caps how often the player redraws. **Emulation speed** still controls the speed of the game. With normal speed selected, Starfall produces about 59.73 frames per second. A lower cap skips some displayed frames. A higher cap can draw the same frame more than once. Actual redraw rates depend on the machine, window size and graphics system.
 
-Settings save locally in `library.json`. **Restore defaults** resets these four choices to Graphite, Lime, 60 FPS and PXS Off. It keeps existing controls, saves, library entries and game display preferences.
+Settings save locally in `library.json`. **Restore defaults** selects Graphite, Lime and 60 FPS. It turns PXS off, selects Smooth, enables Clarity, sets rewind to 30 seconds and turns run-ahead off. It keeps existing controls, saves, library entries and game display preferences.
+
+## Rewind and run-ahead (0.5.0)
+
+Both are under **Gameplay** at the top of Settings.
+
+**Rewind** lets you hold **R** while playing to go backwards at normal speed, and let go to carry on from there. Choose 10, 30 or 60 seconds of history, or Off. The default is 30 seconds. Choosing **Resume** in the Library keeps your rewind history. History stays in memory and starts over when you open a game, reset it or load a save state. Rewinding also takes back anything the game saved in that time. If R is bound to a game button, rewind is unavailable until you choose another key for that button. There is no controller button for rewind yet.
+
+**Run-ahead** can show the result of a button press one or two frames sooner. It starts off. Choose **Up to 1** or **Up to 2** to set the maximum number of frames. Afterglow measures how quickly the game reacts and only skips as much delay as it finds. Games that respond immediately, like Starfall during play, keep their original timing.
+
+If a button has no visible effect, Afterglow waits longer between checks and stops after 12 attempts in total. If the title screen used up the attempts, turn run-ahead off and back on during gameplay to retry. This keeps your rewind history.
+
+Pausing, stepping, opening the debugger or fast-forwarding shows the actual game frame. Run-ahead needs extra CPU time, especially for Game Boy Advance games.
 
 ## Pixel Expansion System
 
@@ -28,9 +40,27 @@ Each [2× pass](../desktop/src/pxs.rs) keeps the original pixels and fills horiz
 
 [Starfall with 2× PXS](screenshots/PXS2.png) · [Starfall with 4× PXS](screenshots/PXS4.png) · [Compact window](screenshots/Compact.png)
 
-## Edge style (0.4.1)
+### Clarity
 
-With 2× or 4× selected, choose **Smooth** (the blend above) or **Crisp**. Crisp keeps thin lines, lettering and single-pixel details sharper while still smoothing diagonals.
+Under **Settings → Display → Pixel Expansion System**, select 2× or 4×. Clarity works with all three edge styles in Game Boy Color and Game Boy Advance games. The monochrome dog preview shows the edge style. Check Clarity in a color game.
+
+- **Off** keeps the expanded image at its original contrast.
+- **On** is the default. It boosts local contrast so distant shapes stand out. Existing settings keep their previous appearance.
+- **Adaptive** reduces the boost on busy textures and high-contrast edges. It limits the brightness adjustment using the available range of all three channels, which keeps highlights and shadows from clipping. Try this if grass looks grainy or bright surfaces lose detail. It costs a little more CPU time than On.
+
+Afterglow 0.5.0 speeds up Clean by sharing color calculations across each group of four output pixels and skipping outline rules when all four sides are soft. On x86-64, SSE2 instructions also speed up color differences and standard 4× Clarity. Other architectures use portable code.
+
+## Edge styles
+
+Choose **Detail** under **Settings → Display → Pixel Expansion System** and select 2× or 4×. Try **Adaptive** Clarity for textured color games. Hold the dog preview to compare the enlarged sprite with the original pixels. Smooth, Crisp and Clean keep their previous behavior.
+
+Detail uses a single pass at either scale. It samples the native pixel and its eight neighbors. Similar colors blend gradually. At strong edges, the filter checks for a continuing diagonal before smoothing the corner, keeping isolated dots and straight strokes intact. At 4× the central 2 × 2 pixels retain the native color before Clarity, with one exception. On color screens an alternating low-contrast checkerboard confirmed by all eight neighbors is averaged to soften dithering. Distinct palette indices on the monochrome Game Boy remain separate during that check.
+
+Detail can make textured surfaces and small lettering easier to distinguish. It can also leave more visible steps on curved sprites. Choose Clean for a rounder look.
+
+[See Detail in the player](screenshots/Detail.png) · [See the same frame with Clean](screenshots/Clean.png)
+
+**Smooth** uses the blend described above. **Crisp** keeps thin lines, lettering and single-pixel details sharper while still smoothing diagonals.
 
 0.4.2 adds **Clean**. Smooth and Crisp put an in-between color along every strong edge, which reads as a ring around dark outlines. Clean blends only similar colors and otherwise copies a neighbor.
 

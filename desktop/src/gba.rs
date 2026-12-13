@@ -19,7 +19,7 @@ impl App {
             let mut machine = Box::new(Gba::new(rom)?);
             let save = save_dir.join(format!("{:08x}.gbasav", machine.checksum()));
             if save.try_exists().map_err(|e| e.to_string())? {
-                machine.bus.save.load(&storage::read(&save, 256 * 1024)?);
+                machine.bus.save.load(&storage::read(&save, 256 * 1024)?)?;
             }
             Ok(machine)
         };

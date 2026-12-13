@@ -1,24 +1,31 @@
-Afterglow 0.4.6 makes **PXS Clean** round curves while keeping straight shapes square.
+Afterglow 0.5.0 adds **Detail** and **Adaptive Clarity** to the Pixel Expansion System, plus **rewind** and optional **run-ahead**.
 
-## Download
+## Downloads
 
-- **Windows (64-bit):** `Afterglow-Windows-x64.zip`. Extract it and run `Afterglow.exe`. The app is unsigned: if Windows warns you, choose **More info**, then **Run anyway**.
-- **Intel Mac:** `Afterglow-macOS-Intel.zip`. Extract it and open `Afterglow.app`. The app has no Apple notarization, so the first time you may need to right-click it and choose **Open**.
+- **Windows x64** — Extract `Afterglow-Windows-x64.zip` and open `Afterglow.exe`. The executable is unsigned.
+- **Intel Mac** — Extract `Afterglow-macOS-Intel.zip` and open `Afterglow.app`. The bundle is ad hoc signed and has no Apple notarization.
 
-## New in 0.4.6
+Quit any older copy before opening this version. The archives include Starfall, an original Game Boy game. You can verify both downloads with `SHA256SUMS.txt`.
 
-The **Clean** edge style now chooses when to round a corner:
+## Graphics
 
-- Small dots, curves and uneven slopes are rounded again.
-- Letters, boxes, bars and other straight edges stay square.
+- Choose **Detail** in **Settings → Display → Edge style** to keep fine textures and thin strokes while smoothing diagonal edges at 2× or 4×. Try **Clean** for rounder sprite outlines.
+- Choose **Adaptive** under **Clarity** to bring out faint shapes while limiting the effect on busy textures, highlights and shadows in Game Boy Color and Advance games.
+- Clean now shares calculations across neighboring output pixels. Existing edge styles and saved choices stay in place.
 
-Smooth and Crisp are unchanged.
+## Gameplay
 
-## Limitations
+- Hold **R** to rewind. Choose 10, 30 or 60 seconds of history under **Settings → Gameplay**. Rewind restores game progress including battery saves. Choosing **Resume** in the Library keeps the current history.
+- Enable **Run-ahead** to show the result of a button press up to two frames sooner when the game has input delay. It starts off. Input checks back off when a game shows no response. Pausing and debugging show the actual frame.
+- The player limits catch-up work on slower computers to keep the picture updating.
 
-- Game Boy Advance support is early: only a handful of games have been tried, and part of its sound is missing.
-- Clean at 4× takes about 6 ms per GBA frame on the 4-core Intel Mac used for testing, and longer on slower machines.
-- Tested by hand on an Intel Mac only. The Windows build passes the automated tests but has not been tried by hand.
-- L and R have not been tried with a physical controller.
+## Library and save protection
 
-Checksums are in `SHA256SUMS.txt`.
+- Afterglow leaves unreadable libraries untouched and uses temporary settings for the session. Libraries up to 32 MiB are supported.
+- Failed cartridge loads keep the current game open. Afterglow rejects GBA battery files of unexpected length before loading them.
+
+## Known limitations
+
+GBA support remains experimental, with approximate timing and partial audio. Rewind is keyboard-only. Run-ahead uses extra CPU time and its effect on end-to-end input latency has not been measured. Manual checks were performed on an Intel Mac.
+
+[Settings and PXS guide](https://github.com/gtts-ux/AfterGlow/blob/v0.5.0/docs/SETTINGS.md)

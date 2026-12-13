@@ -17,6 +17,8 @@ pub(crate) struct Preferences {
     thumbnails: Vec<TextureHandle>,
     dog: Vec<TextureHandle>,
     save_at: Option<Instant>,
+    /// The Gameplay half of Settings is showing.
+    pub(crate) gameplay: bool,
 }
 
 fn channels(c: Color32) -> [u8; 3] {
@@ -77,7 +79,8 @@ impl Preferences {
         }
         if self.dog.is_empty() {
             let (source, shades) = dog();
-            for (factor, style) in [(1, 0), (2, 0), (4, 0), (2, 1), (4, 1), (2, 2), (4, 2)] {
+            let scaled = (0..=pxs::DETAIL).flat_map(|style| [(2, style), (4, style)]);
+            for (factor, style) in std::iter::once((1, 0)).chain(scaled) {
                 let image = pxs::expand_style(&source, Some(&shades), factor, style);
                 self.dog.push(ctx.load_texture(
                     format!("PXS {factor} style {style}"),
@@ -99,6 +102,32 @@ fn check(ui: &Ui, c: Pos2, color: Color32) {
         vec![c + vec2(-4., 0.), c + vec2(-1., 3.), c + vec2(5., -4.)],
         Stroke::new(1.9_f32, color),
     ));
+}
+
+/// A titled card with two lines of help above a row of exclusive choices.
+fn choice_card(
+    ui: &Ui,
+    r: Rect,
+    title: &str,
+    help: &str,
+    note: &str,
+    choices: &[(&str, u16)],
+    value: &mut u16,
+) {
+    let t = theme(ui);
+    section(ui, r);
+    let (x, y, w) = (r.left() + 22., r.top(), r.width() - 44.);
+    text(ui, x, y + 34., title, 19., t.text);
+    text(ui, x, y + 76., help, 14., t.text);
+    text(ui, x, y + 102., note, 14., t.muted);
+    let n = choices.len() as f32;
+    let bw = (w - 8. * (n - 1.)) / n;
+    for (i, &(label, choice)) in choices.iter().enumerate() {
+        let at = rect(x + i as f32 * (bw + 8.), y + 140., bw, 37.);
+        if button(ui, at, label, *value == choice).clicked() {
+            *value = choice;
+        }
+    }
 }
 
 impl App {
@@ -137,6 +166,7 @@ impl App {
             self.cfg.pxs,
             self.cfg.pxs_style,
         );
+        let play = (self.cfg.rewind, self.cfg.run_ahead, self.cfg.clarity_mode());
         let width = (w - 76.).min(964.);
         let x = (w - width) / 2.;
         let stretch = ((h - 650.) / 170.).clamp(0., 1.);
@@ -155,7 +185,7 @@ impl App {
         text(ui, x, top - 40. - 12. * stretch, "Settings", 30., t.text);
         let restore = rect(px.right() - 158., top - 58. - 12. * stretch, 158., 37.);
         if button(ui, restore, "Restore defaults", false)
-            .on_hover_text("Reset style, icon, frame limit and PXS")
+            .on_hover_text("Reset style, icon, frame limit, PXS, rewind and run-ahead")
             .clicked()
         {
             let defaults = Config::default();
@@ -164,11 +194,32 @@ impl App {
             self.cfg.max_fps = defaults.max_fps;
             self.cfg.pxs = defaults.pxs;
             self.cfg.pxs_style = defaults.pxs_style;
+            self.cfg.clarity = defaults.clarity;
+            self.cfg.adaptive_clarity = defaults.adaptive_clarity;
+            self.cfg.rewind = defaults.rewind;
+            self.cfg.run_ahead = defaults.run_ahead;
         }
 
-        self.appearance(ui, appearance, stretch);
-        self.fps_limit(ui, fps, stretch);
-        self.pxs_controls(ui, px, stretch);
+        for (i, label) in ["Display", "Gameplay"].into_iter().enumerate() {
+            let at = rect(
+                x + 140. + i as f32 * 100.,
+                top - 57. - 12. * stretch,
+                94.,
+                34.,
+            );
+            if button(ui, at, label, self.options.gameplay == (i == 1)).clicked() {
+                self.options.gameplay = i == 1;
+            }
+        }
+        if self.options.gameplay {
+            let half = (width - gap) / 2.;
+            self.rewind_controls(ui, rect(x, top, half, 236.));
+            self.run_ahead_controls(ui, rect(x + half + gap, top, half, 236.));
+        } else {
+            self.appearance(ui, appearance, stretch);
+            self.fps_limit(ui, fps, stretch);
+            self.pxs_controls(ui, px, stretch);
+        }
         let after = (
             self.cfg.style,
             self.cfg.icon_color,
@@ -176,6 +227,16 @@ impl App {
             self.cfg.pxs,
             self.cfg.pxs_style,
         );
+        if play.1 != self.cfg.run_ahead {
+            self.timeline.ahead = None;
+            if self.cfg.run_ahead == 0 || play.1 == 0 {
+                self.timeline.reset_prediction();
+            }
+        }
+        if play != (self.cfg.rewind, self.cfg.run_ahead, self.cfg.clarity_mode()) {
+            self.options.save_at = Some(Instant::now());
+            ui.ctx().request_repaint();
+        }
         if before != after {
             if before.0 != after.0 {
                 apply_theme(ui.ctx(), self.cfg.style)
@@ -184,6 +245,55 @@ impl App {
             self.options.save_at = Some(Instant::now() + Duration::from_millis(180));
             ui.ctx().request_repaint();
         }
+    }
+
+    fn rewind_controls(&mut self, ui: &Ui, r: Rect) {
+        let taken = self
+            .cfg
+            .bindings(false)
+            .iter()
+            .any(|k| Key::from_name(k) == Some(Key::R));
+        let hint = if taken {
+            "R is bound to a game button. Change it in Controls."
+        } else {
+            "Hold R while playing to go back in time."
+        };
+        let choices = [("Off", 0), ("10 s", 10), ("30 s", 30), ("60 s", 60)];
+        let value = &mut self.cfg.rewind;
+        choice_card(
+            ui,
+            r,
+            "Rewind",
+            hint,
+            "How far back you can go.",
+            &choices,
+            value,
+        );
+    }
+
+    fn run_ahead_controls(&mut self, ui: &Ui, r: Rect) {
+        let choices = [("Off", 0), ("Up to 1", 1), ("Up to 2", 2)];
+        // What the running game allows, once a button press has shown it.
+        let note = match self.timeline.delay {
+            Some(0) => "This game reacts at once: nothing to skip.",
+            Some(1) => "This game can skip 1 frame.",
+            Some(_) => "This game can skip 2 frames.",
+            None if self.timeline.probes_exhausted() => {
+                "No response detected. Toggle off and on to retry."
+            }
+            None => "Checks the game when you press a button.",
+        };
+        let mut value = u16::from(self.cfg.run_ahead);
+        choice_card(
+            ui,
+            r,
+            "Run-ahead",
+            "The game answers your buttons sooner.",
+            note,
+            &choices,
+            &mut value,
+        );
+        self.cfg.run_ahead = value as u8;
     }
 
     fn appearance(&mut self, ui: &Ui, r: Rect, extra: f32) {
@@ -409,11 +519,9 @@ impl App {
             19.,
             t.text,
         );
-        let tag = rect(x + w - 49., y + 19. + 4. * extra, 49., 25.);
-        fill(ui, tag, 6, t.selection);
-        mono(ui, tag.left() + 12., tag.center().y, "PXS", 13., t.accent);
         let edge_y = y + 64. + extra * 7.;
         text(ui, x, edge_y, "Edge style", 15., t.text);
+        let edge_width = (w - 84. - 15.) / 4.;
         for (i, (label, help)) in [
             ("Smooth", "Blend neighboring colors for softer transitions"),
             (
@@ -424,11 +532,20 @@ impl App {
                 "Clean",
                 "Solid outlines and smooth slopes. Only soft shading is blended",
             ),
+            (
+                "Detail",
+                "Keep fine textures and thin strokes while smoothing diagonal edges",
+            ),
         ]
         .into_iter()
         .enumerate()
         {
-            let at = rect(x + w - 232. + i as f32 * 79., edge_y - 15., 74., 30.);
+            let at = rect(
+                x + 84. + i as f32 * (edge_width + 5.),
+                edge_y - 15.,
+                edge_width,
+                30.,
+            );
             if button(ui, at, label, self.cfg.pxs_style == i)
                 .on_hover_text(help)
                 .clicked()
@@ -459,7 +576,21 @@ impl App {
                 self.cfg.pxs = value;
             }
         }
-        let top = controls_y + 53. + extra * 4.;
+        use pxs::Clarity;
+        let clarity_y = controls_y + 66. + extra * 3.;
+        text(ui, x, clarity_y, "Clarity", 15., t.text);
+        for (i,(mode,label,help)) in [
+            (Clarity::Off,"Off","Keep the original contrast"),
+            (Clarity::On,"On","Boost local contrast in color games at 2× and 4×"),
+            (Clarity::Adaptive,"Adaptive","Bring out faint shapes while protecting highlights and busy textures in color games"),
+        ].into_iter().enumerate() {
+            let at = rect(x + w - 232. + i as f32 * 79., clarity_y - 15., 74., 30.);
+            if button(ui, at, label, self.cfg.clarity_mode() == mode).on_hover_text(help).clicked(){
+                self.cfg.clarity = mode != Clarity::Off;
+                self.cfg.adaptive_clarity = mode == Clarity::Adaptive;
+            }
+        }
+        let top = clarity_y + 29. + extra * 4.;
         let preview = rect(x, top, w, r.bottom() - 96. - extra * 6. - top);
         fill(ui, preview, 10, t.bg);
         for col in 0..(w / 17.) as usize {

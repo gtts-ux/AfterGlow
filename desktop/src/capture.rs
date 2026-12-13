@@ -26,7 +26,28 @@ impl Run {
         }
     }
     pub fn inject(&self, raw: &mut RawInput) {
+        // Live pointer and keyboard events can move an automated run to
+        // another page. Isolate only the tests, preserving screenshot events.
+        raw.events.retain(|e| matches!(e, Event::Screenshot { .. }));
+        raw.modifiers = Modifiers::NONE;
+        raw.dropped_files.clear();
+        raw.hovered_files.clear();
         if self.settings_check {
+            // Hold R, then start the game and steer.
+            if matches!(self.frame, 261 | 300 | 304 | 308 | 340 | 370) {
+                raw.events.push(Event::Key {
+                    key: match self.frame {
+                        261 | 300 => Key::R,
+                        304 | 308 => Key::Enter,
+                        _ => Key::ArrowRight,
+                    },
+                    physical_key: None,
+                    pressed: matches!(self.frame, 261 | 304 | 340),
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
+                return;
+            }
             if matches!(self.frame, 135 | 136 | 148 | 149) {
                 let shortcut = self.frame >= 148;
                 raw.modifiers = if shortcut {
@@ -49,21 +70,25 @@ impl Run {
                 60..=62 => (60, 805., 34.),
                 86..=88 => (86, 805., 34.),
                 116..=118 => (116, 805., 34.),
-                26..=28 => (26, 294., 261.), // Midnight
-                29..=31 => (29, 361., 444.), // Sky
-                32..=34 => (32, 550., 727.), // 240
-                35..=37 => (35, 846., 306.), // 2x
-                39..=43 => (39, 846., 480.), // hold the dog preview
-                45..=47 => (45, 913., 245.), // Crisp
-                48..=50 => (48, 350., 34.),  // Player
-                65..=67 => (65, 527., 260.), // Paper
-                68..=70 => (68, 975., 306.), // 4x
-                71..=73 => (71, 151., 727.), // 30
+                26..=28 => (26, 294., 261.),  // Midnight
+                29..=31 => (29, 361., 444.),  // Sky
+                32..=34 => (32, 550., 727.),  // 240
+                35..=37 => (35, 846., 306.),  // 2x
+                39..=43 => (39, 846., 480.),  // hold the dog preview
+                45..=47 => (45, 847., 245.),  // Crisp
+                48..=50 => (48, 350., 34.),   // Player
+                63..=65 => (63, 1000., 245.), // Detail
+                66..=68 => (66, 527., 260.),  // Paper
+                69..=71 => (69, 975., 306.),  // 4x
+                72..=74 => (72, 151., 727.),  // 30
+                75..=77 => (75, 1000., 357.), // Adaptive Clarity
                 80..=82 => (80, 350., 34.),
                 91..=93 => (91, 410., 260.),    // Ember
                 94..=96 => (94, 299., 622.),    // slider
                 100..=102 => (100, 982., 122.), // Restore
                 108..=110 => (108, 350., 34.),
+                244..=246 => (244, 344., 34.), // Library in the compact viewport
+                254..=256 => (254, 764., 315.), // Resume
                 _ => {
                     raw.events.push(Event::PointerGone);
                     return;
@@ -126,7 +151,7 @@ impl Run {
                             .unwrap();
                         if matches!(name, "SettingsDefault" | "Compare" | "Settings") {
                             // Compare only the sprite, excluding all theme-dependent chrome.
-                            let region = rect(712., 366., 248., 248.);
+                            let region = rect(728., 402., 234., 234.);
                             let dog = image.region(&region, Some(i.pixels_per_point()));
                             let rgba: Vec<_> =
                                 dog.pixels.iter().flat_map(|p| p.to_array()).collect();
@@ -247,6 +272,84 @@ impl Run {
         self.frame += 1;
     }
 
+    fn check_prediction(&self, app: &mut App) {
+        // Seed a two-frame response time because Starfall normally responds immediately.
+        app.page = Page::Player;
+        app.cfg.run_ahead = 2;
+        app.timeline.delay = Some(2);
+        let before = app.machine.snapshot();
+        app.run_ahead();
+        let ahead = app.timeline.ahead.as_ref().unwrap();
+        assert_eq!(ahead.prediction.count, 2);
+        app.page = Page::Debugger;
+        assert!(!app.prediction_is_current(ahead));
+        app.page = Page::Player;
+        app.cfg.run_ahead = 1;
+        app.run_ahead();
+        assert_eq!(app.timeline.ahead.as_ref().unwrap().prediction.count, 1);
+        assert!(app.machine.snapshot() == before);
+        app.pause();
+        assert!(app.timeline.ahead.is_none());
+        app.page = Page::Settings;
+        app.cfg.run_ahead = 0;
+        app.page = Page::Player;
+        app.run_ahead();
+        assert!(app.timeline.ahead.is_none());
+        app.single();
+        assert!(app.timeline.ahead.is_none());
+        println!("Prediction distance, debugger, pause, disable and step checks passed");
+    }
+
+    fn check_unanswered_inputs(&self, app: &mut App) {
+        // On the title screen, alternating Right has no visible effect.
+        app.open(None);
+        app.cfg.run_ahead = 2;
+        app.machine.run_until(afterglow_core::FRAME * 15);
+        let start = Instant::now();
+        for n in 0..24 {
+            app.keys = if n % 2 == 0 { 1 } else { 0 };
+            app.machine.bus.set_keys(app.keys as u8);
+            app.measure_delay(true);
+        }
+        let elapsed = start.elapsed();
+        assert_eq!(app.timeline.delay, None);
+        assert!(!app.timeline.probes_exhausted());
+        println!(
+            "24 unanswered input changes took {:.2} ms total",
+            elapsed.as_secs_f64() * 1000.
+        );
+    }
+
+    fn check_failed_switch(&self, app: &mut App) {
+        use std::fs;
+        let mut gba = vec![0; 4096];
+        gba[0xb2] = 0x96;
+        let path = self.dir.join("switch.gba");
+        fs::write(&path, gba).unwrap();
+        app.open(Some(path.clone()));
+        let crc = app.game.crc;
+        let running = app.gba.as_mut().unwrap();
+        running.cpu.r[3] = 42;
+        let mut cart = storage::STARFALL.to_vec();
+        cart[0x147] = 3;
+        cart[0x149] = 2;
+        let gb_path = self.dir.join("incoming.gb");
+        fs::write(&gb_path, &cart).unwrap();
+        let incoming = Machine::new(cart).unwrap();
+        fs::write(app.battery_path(incoming.checksum()), [11]).unwrap();
+        app.open(Some(gb_path));
+        assert!(app.status.as_ref().unwrap().0.contains("Truncated"));
+        assert_eq!(app.game.crc, crc);
+        assert_eq!(app.gba.as_ref().unwrap().cpu.r[3], 42);
+        let save = app.dir.join(format!("{crc:08x}.gbasav"));
+        fs::write(&save, [1, 2, 3]).unwrap();
+        app.open(Some(path));
+        assert!(app.status.as_ref().unwrap().0.contains("size mismatch"));
+        assert_eq!(app.gba.as_ref().unwrap().cpu.r[3], 42);
+        app.persist().unwrap();
+        assert_eq!(fs::read(save).unwrap(), [1, 2, 3]);
+        println!("Failed GB and GBA loads kept the original GBA session and damaged file intact");
+    }
     fn settings(&mut self, ctx: &Context, app: &mut App) {
         let mut capture = None;
         match self.frame {
@@ -328,29 +431,32 @@ impl Run {
             }
             78 => {
                 assert_eq!((app.cfg.style, app.cfg.max_fps, app.cfg.pxs), (3, 30, 4));
+                assert_eq!(app.cfg.clarity_mode(), pxs::Clarity::Adaptive);
                 capture = Some("Paper");
             }
             83 => {
-                assert_eq!(app.cfg.pxs_style, 1);
+                let saved = storage::load_config(&app.dir.join("library.json")).unwrap();
+                assert_eq!(saved.clarity_mode(), pxs::Clarity::Adaptive);
+                assert_eq!(saved.pxs_style, pxs::DETAIL);
+                assert_eq!(app.cfg.pxs_style, pxs::DETAIL);
                 assert_eq!(app.video.size(), Some([640, 576]));
             }
             85 => {
-                // Capture all three filters on exactly the same game frame.
+                // Capture all styles on exactly the same game frame.
                 match self.view_count {
                     0 => app.paused = true,
-                    2 => capture = Some("Crisp"),
+                    2 => capture = Some("Detail"),
                     5 => app.cfg.pxs_style = 0,
                     8 => capture = Some("Smooth"),
                     11 => app.cfg.pxs_style = 2,
                     14 => capture = Some("Clean"),
-                    17 => {
-                        app.cfg.pxs_style = 1;
-                        app.paused = false;
-                    }
+                    17 => app.cfg.pxs_style = 1,
+                    20 => capture = Some("Crisp"),
+                    23 => app.paused = false,
                     _ => {}
                 }
                 self.view_count += 1;
-                if self.view_count < 18 {
+                if self.view_count < 24 {
                     if let Some(name) = capture {
                         assert!(self.pending.is_none());
                         self.pending = Some(name);
@@ -376,6 +482,7 @@ impl Run {
             ),
             114 => {
                 assert_eq!(app.cfg.pxs_style, 0);
+                assert_eq!(app.cfg.clarity_mode(), pxs::Clarity::On);
                 assert_eq!(app.video.size(), Some([160, 144]));
             }
             121 => ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(920., 650.))),
@@ -389,7 +496,7 @@ impl Run {
                 assert!(app.machine.bus.is_color());
                 app.paused = true;
                 app.cfg.pxs = 4;
-                app.cfg.pxs_style = 2;
+                app.cfg.pxs_style = pxs::DETAIL;
                 app.reset_clock();
             }
             140 => {
@@ -416,7 +523,44 @@ impl Run {
             158 => {
                 assert!(app.page == Page::Controls);
                 assert!(self.pending.is_none());
-                println!("Settings checks passed including pointer input, comparison, shortcuts, disk storage, FPS limits, restore and DMG/CGB/GBA PXS textures");
+                app.open(None);
+                assert!(app.gba.is_none());
+                (app.cfg.rewind, app.cfg.run_ahead) = (30, 0);
+            }
+            // Two seconds or so of play, then hold R.
+            251 => assert!(app.page == Page::Library),
+            259 => assert!(app.page == Page::Player && app.running()),
+            260 => self.start_lcd = app.machine.bus.ppu.frames,
+            298 => {
+                assert!(app.timeline.rewinding, "R held");
+                let now = app.machine.bus.ppu.frames;
+                assert!(now + 16 < self.start_lcd, "rewind {now} {}", self.start_lcd);
+                self.start_lcd = now;
+                capture = Some("Rewinding");
+            }
+            330 => {
+                assert!(!app.timeline.rewinding && !app.paused);
+                assert!(app.machine.bus.ppu.frames > self.start_lcd, "play resumes");
+                app.cfg.run_ahead = 2;
+                self.start_lcd = app.machine.bus.ppu.frames;
+            }
+            390 => {
+                let frames = app.machine.bus.ppu.frames;
+                // Starfall reacts at once, so no frame is skipped.
+                assert_eq!(app.timeline.delay, Some(0));
+                assert!(app.timeline.ahead.is_none());
+                // The machine itself keeps normal speed.
+                assert!((40..=75).contains(&(frames - self.start_lcd)), "{frames}");
+                app.page = Page::Settings;
+                app.options.gameplay = true;
+            }
+            396 => capture = Some("SettingsGameplay"),
+            402 => {
+                assert!(self.pending.is_none());
+                self.check_prediction(app);
+                self.check_unanswered_inputs(app);
+                self.check_failed_switch(app);
+                println!("Settings checks passed including pointer input, comparison, shortcuts, disk storage, FPS limits, restore, DMG/CGB/GBA PXS textures, rewind and run-ahead");
                 ctx.send_viewport_cmd(ViewportCommand::Close)
             }
             _ => {}

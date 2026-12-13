@@ -60,9 +60,19 @@ impl Save {
         }
     }
 
-    pub fn load(&mut self, data: &[u8]) {
-        let n = data.len().min(self.data.len());
-        self.data[..n].copy_from_slice(&data[..n]);
+    pub fn load(&mut self, data: &[u8]) -> Result<(), String> {
+        // Small serial EEPROM holds 64 blocks of eight bytes. The emulated
+        // backing array also accommodates the larger chip.
+        if data.len() != self.data.len() && !(self.kind == Kind::Eeprom && data.len() == 512) {
+            return Err(format!(
+                "GBA save size mismatch ({} bytes) · Original file kept",
+                data.len()
+            ));
+        }
+        self.data.fill(0xff);
+        self.data[..data.len()].copy_from_slice(data);
+        self.dirty = false;
+        Ok(())
     }
 
     pub fn read(&self, addr: u32) -> u8 {
@@ -200,5 +210,26 @@ impl Save {
         if self.kind == Kind::Eeprom && self.output_bit < 68 {
             self.output_bit += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_bad_save_never_partially_replaces_memory() {
+        for header in [b"SRAM_V".as_slice(), b"FLASH_V", b"FLASH1M_V", b"EEPROM_V"] {
+            let mut save = Save::detect(header);
+            let bytes = vec![42; save.data.len()];
+            save.load(&bytes).unwrap();
+            assert!(save.load(&[1, 2, 3]).is_err());
+            assert!(save.load(&vec![0; bytes.len() + 1]).is_err());
+            assert_eq!(save.data, bytes);
+            assert!(!save.dirty);
+        }
+        let mut small = Save::detect(b"EEPROM_V");
+        small.load(&[0x5a; 512]).unwrap();
+        assert_eq!(small.data[511], 0x5a);
+        assert_eq!(small.data[512], 0xff);
     }
 }

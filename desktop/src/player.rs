@@ -64,7 +64,9 @@ impl App {
                         19.,
                         colors.text,
                     );
-                    let stat = if active && self.view_fps == 0. {
+                    let stat = if self.timeline.rewinding {
+                        "REWINDING".into()
+                    } else if active && self.view_fps == 0. {
                         "— FPS".into()
                     } else if active {
                         format!("{:.2} FPS", self.fps)
@@ -697,7 +699,7 @@ impl App {
             if crc == self.game.crc {
                 self.page = Page::Player;
                 self.paused = false;
-                self.reset_clock()
+                self.resume_clock()
             } else {
                 self.open(path)
             }

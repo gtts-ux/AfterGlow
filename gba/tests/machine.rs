@@ -82,3 +82,22 @@ fn save_state_replays_identically() {
         n.cpu.r
     });
 }
+
+#[test]
+fn memory_snapshot_restores_everything() {
+    let mut rom = vec![0; 0xc0];
+    rom[0xb2] = 0x96;
+    let mut gba = afterglow_gba::Gba::new(rom).unwrap();
+    gba.run_frame();
+    let snapshot = gba.snapshot();
+    let before = gba.save_state().unwrap();
+    gba.run_frame();
+    gba.run_frame();
+    let ahead = gba.save_state().unwrap();
+    gba.restore(&snapshot).unwrap();
+    assert_eq!(gba.save_state().unwrap(), before);
+    assert_eq!(gba.bus.rom.len(), 0xc0);
+    gba.run_frame();
+    gba.run_frame();
+    assert_eq!(gba.save_state().unwrap(), ahead);
+}

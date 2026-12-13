@@ -88,6 +88,19 @@ impl Gba {
         Ok(())
     }
 
+    /// An unchecked snapshot for rewind and run-ahead, held in memory only.
+    /// Fields keep their offsets, so successive snapshots compare well.
+    pub fn snapshot(&self) -> Vec<u8> {
+        bincode::serialize(self).expect("machine state serializes")
+    }
+
+    pub fn restore(&mut self, data: &[u8]) -> Result<(), String> {
+        let mut next: Self = bincode::deserialize(data).map_err(|e| e.to_string())?;
+        next.bus.rom = std::mem::take(&mut self.bus.rom);
+        *self = next;
+        Ok(())
+    }
+
     #[inline]
     pub fn step(&mut self) {
         let pending = self.bus.ie & self.bus.iflag != 0;

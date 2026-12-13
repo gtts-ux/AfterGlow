@@ -1,6 +1,7 @@
 //! Host-only display pipeline. The three systems share the same postprocessing
 //! and upload path. Gameplay, timing and snapshots only see the native frame.
 use super::*;
+use pxs::Clarity;
 
 pub(crate) enum FramePixels<'a> {
     Shades(&'a [u8], [Color32; 4]),
@@ -13,11 +14,13 @@ pub(crate) struct DisplayOptions {
     pub style: usize,
     pub grid: bool,
     pub lcd: bool,
+    pub clarity: Clarity,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FrameKey {
     frame: u64,
+    prediction: Option<timeline::Prediction>,
     size: [usize; 2],
     palette: Option<usize>,
     enabled: bool,
@@ -125,7 +128,16 @@ fn process(native: ColorImage, shades: Option<&[u8]>, options: DisplayOptions) -
     let expanded = if factor == 1 {
         native
     } else {
-        pxs::expand_style(&native, shades, factor, options.style)
+        let mut expanded = pxs::expand_style(&native, shades, factor, options.style);
+        // The four shades of the original Game Boy are far enough apart.
+        if shades.is_none() {
+            match options.clarity {
+                Clarity::Off => {}
+                Clarity::On => pxs::clarity(&native, &mut expanded, factor),
+                Clarity::Adaptive => pxs::adaptive_clarity(&native, &mut expanded, factor),
+            }
+        }
+        expanded
     };
     if !options.grid {
         return expanded;
@@ -185,30 +197,54 @@ impl App {
             },
             grid: self.cfg.grid && scale >= 2.,
             lcd: self.cfg.lcd,
+            clarity: if self.cfg.pxs > 1 {
+                self.cfg.clarity_mode()
+            } else {
+                Clarity::Off
+            },
         };
+        let ahead = self
+            .timeline
+            .ahead
+            .as_ref()
+            .filter(|a| self.prediction_is_current(a));
+        let early = ahead.map(|a| &a.picture);
         let (size, frame, enabled, palette, pixels) = if let Some(gba) = &self.gba {
             (
                 [afterglow_gba::WIDTH, afterglow_gba::HEIGHT],
                 gba.bus.frames,
                 true,
                 None,
-                FramePixels::Color(&gba.bus.ppu.frame),
+                FramePixels::Color(early.map_or(&gba.bus.ppu.frame, |e| &e.colors)),
             )
         } else {
             let p = &self.machine.bus.ppu;
             let (palette, pixels) = match &p.color {
-                Some(c) => (None, FramePixels::Color(&c.frame)),
+                Some(c) => (
+                    None,
+                    FramePixels::Color(early.map_or(&c.frame, |e| &e.colors)),
+                ),
                 None => (
                     Some(self.cfg.palette),
-                    FramePixels::Shades(&p.frame, PALETTES[self.cfg.palette].1.map(rgb)),
+                    FramePixels::Shades(
+                        early.map_or(&p.frame, |e| &e.shades),
+                        PALETTES[self.cfg.palette].1.map(rgb),
+                    ),
                 ),
             };
-            ([160, 144], p.frames, !p.lcd_blanked(), palette, pixels)
+            (
+                [160, 144],
+                p.frames,
+                early.map_or(!p.lcd_blanked(), |e| !e.blanked),
+                palette,
+                pixels,
+            )
         };
         self.video.upload(
             ctx,
             FrameKey {
                 frame,
+                prediction: ahead.map(|a| a.prediction),
                 size,
                 enabled,
                 palette,
@@ -248,6 +284,7 @@ mod tests {
                     style: 0,
                     grid: false,
                     lcd: false,
+                    clarity: Clarity::Off,
                 };
                 let output = process(native.clone(), None, opts);
                 assert_eq!(output.size, [w * factor, h * factor]);
@@ -266,20 +303,82 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_clarity_only_affects_expanded_color_frames() {
+        let mut image = ColorImage::new([8, 8], Color32::from_gray(100));
+        image[(4, 4)] = Color32::from_gray(132);
+        let mut opts = DisplayOptions {
+            factor: 4,
+            style: 2,
+            grid: false,
+            lcd: false,
+            clarity: Clarity::Off,
+        };
+        let off = process(image.clone(), None, opts);
+        let shades = [0; 64];
+        let mono = process(image.clone(), Some(&shades), opts);
+        opts.clarity = Clarity::Adaptive;
+        assert!(off != process(image.clone(), None, opts));
+        assert!(mono == process(image.clone(), Some(&shades), opts));
+        opts.factor = 1;
+        assert!(image == process(image.clone(), None, opts));
+    }
+
+    #[test]
+    fn predicted_and_real_pixels_do_not_share_a_cache_entry() {
+        let ctx = Context::default();
+        let mut renderer = Video::default();
+        let mut key = FrameKey {
+            frame: 42,
+            size: [1, 1],
+            enabled: true,
+            palette: None,
+            prediction: None,
+            display: DisplayOptions {
+                factor: 1,
+                style: 0,
+                grid: false,
+                lcd: true,
+                clarity: Clarity::Off,
+            },
+        };
+        for (count, buttons, pixel) in
+            [(0, 0, 0), (1, 0, 31), (1, 1, 992), (2, 1, 31744), (0, 0, 0)]
+        {
+            key.prediction = (count > 0).then_some(timeline::Prediction { count, buttons });
+            renderer.upload(&ctx, key, FramePixels::Color(&[pixel]));
+            assert_eq!(renderer.previous, [player::rgb555(pixel)]);
+            assert!(
+                !renderer.settling,
+                "do not blend a stale prediction into the real image"
+            );
+        }
+    }
+
+    #[test]
     fn changing_pxs_refreshes_a_paused_frame_without_touching_source() {
         let ctx = Context::default();
         for size in [[160, 144], [240, 160]] {
             let mut renderer = Video::default();
             let native = vec![0x1f; size[0] * size[1]];
-            for (factor, style) in [(1, 0), (4, 0), (4, 1), (2, 2), (1, 0)] {
+            for (factor, style) in [
+                (1, 0),
+                (4, 0),
+                (4, 1),
+                (2, 2),
+                (2, pxs::DETAIL),
+                (4, pxs::DETAIL),
+                (1, 0),
+            ] {
                 let display = DisplayOptions {
                     factor,
                     style,
                     grid: false,
                     lcd: false,
+                    clarity: Clarity::Off,
                 };
                 let key = FrameKey {
                     frame: 11,
+                    prediction: None,
                     size,
                     enabled: true,
                     palette: None,

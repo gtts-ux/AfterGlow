@@ -59,8 +59,16 @@ pub struct Config {
     pub icon_color: usize,
     /// 1 leaves the original pixels untouched.
     pub pxs: usize,
-    /// 0 smooth, 1 crisp, 2 clean.
+    /// 0 Smooth, 1 Crisp, 2 Clean, 3 Detail.
     pub pxs_style: usize,
+    /// Extra local contrast for PXS on colour games.
+    pub clarity: bool,
+    /// Separate flag so earlier builds can still read the Clarity toggle.
+    pub adaptive_clarity: bool,
+    /// Seconds of play that can be rewound; 0 turns rewind off.
+    pub rewind: u16,
+    /// Frames computed ahead to cut input delay; 0 turns it off.
+    pub run_ahead: u8,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -92,10 +100,25 @@ impl Default for Config {
             icon_color: 0,
             pxs: 1,
             pxs_style: 0,
+            clarity: true,
+            adaptive_clarity: false,
+            rewind: 30,
+            run_ahead: 0,
         }
     }
 }
 impl Config {
+    pub fn clarity_mode(&self) -> crate::pxs::Clarity {
+        use crate::pxs::Clarity;
+        if !self.clarity {
+            Clarity::Off
+        } else if self.adaptive_clarity {
+            Clarity::Adaptive
+        } else {
+            Clarity::On
+        }
+    }
+
     /// All bindings in `ACTIONS` order: the eight Game Boy inputs, then L and R.
     pub fn bindings(&self, pad: bool) -> [String; 10] {
         let (main, shoulders) = if pad {
@@ -137,9 +160,13 @@ impl Config {
         self.slot = self.slot.clamp(1, 9);
         self.volume = self.volume.clamp(0., 1.);
         self.max_fps = self.max_fps.clamp(30, 240);
-        if self.pxs_style > 2 {
+        if self.pxs_style > crate::pxs::DETAIL {
             self.pxs_style = 0
         }
+        if !matches!(self.rewind, 0 | 10 | 30 | 60) {
+            self.rewind = 30
+        }
+        self.run_ahead = self.run_ahead.min(2);
         if self.style >= crate::style::THEMES.len() {
             self.style = 0
         }
@@ -163,6 +190,24 @@ fn free_shoulders(used: &[String; 8], shoulders: &mut [String; 2], spares: &[&st
         }
     }
 }
+const LIBRARY_LIMIT: usize = 32 * 1024 * 1024;
+
+pub fn load_config(path: &Path) -> Result<Config, String> {
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(Config::default());
+    }
+    let bytes = read(path, LIBRARY_LIMIT as u64)?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("Invalid library.json ({e})"))
+}
+
+pub fn save_config(path: &Path, cfg: &Config) -> Result<(), String> {
+    let data = serde_json::to_vec_pretty(cfg).map_err(|e| e.to_string())?;
+    if data.len() > LIBRARY_LIMIT {
+        return Err("Library too large to save · Previous file kept".to_owned());
+    }
+    write(path, &data)
+}
+
 pub fn read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     fs::File::open(path)
@@ -212,6 +257,24 @@ mod tests {
     use super::*;
     use eframe::egui::Key;
     #[test]
+    fn large_library_round_trips_and_invalid_json_is_reported() {
+        let dir =
+            std::env::temp_dir().join(format!("afterglow-library-test-{}", std::process::id()));
+        let path = dir.join("library.json");
+        let mut cfg = load_config(&path).unwrap();
+        let m = Machine::new(STARFALL.to_vec()).unwrap();
+        let game = Game::from(&m, Some("demo.gb".into()));
+        cfg.games = vec![game; 16_000];
+        save_config(&path, &cfg).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() > 2_000_000);
+        assert_eq!(load_config(&path).unwrap().games.len(), 16_000);
+        write(&path, b"{").unwrap();
+        assert!(load_config(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{");
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
     fn settings_migrate_clamp_and_roundtrip() {
         let old: Config = serde_json::from_str(r#"{"volume":0.2,"grid":true}"#).unwrap();
         assert_eq!(
@@ -220,6 +283,9 @@ mod tests {
         );
         assert!(old.grid);
         assert_eq!(old.pxs_style, 0);
+        assert_eq!(old.clarity_mode(), crate::pxs::Clarity::On);
+        let disabled: Config = serde_json::from_str(r#"{"clarity":false}"#).unwrap();
+        assert_eq!(disabled.clarity_mode(), crate::pxs::Clarity::Off);
         let mut cfg: Config =
             serde_json::from_str(r#"{"max_fps":300,"pxs":3,"icon_color":200,"style":200}"#)
                 .unwrap();
@@ -228,12 +294,23 @@ mod tests {
             (cfg.max_fps, cfg.pxs, cfg.icon_color, cfg.style),
             (240, 1, 0, 0)
         );
+        assert_eq!((cfg.rewind, cfg.run_ahead), (30, 0));
+        cfg.rewind = 7;
+        cfg.run_ahead = 9;
+        cfg.normalize();
+        assert_eq!((cfg.rewind, cfg.run_ahead), (30, 2));
+        cfg.pxs_style = usize::MAX;
+        cfg.normalize();
+        assert_eq!(cfg.pxs_style, 0);
         cfg.pxs = 4;
-        cfg.pxs_style = 2;
+        cfg.pxs_style = crate::pxs::DETAIL;
+        cfg.normalize();
+        cfg.adaptive_clarity = true;
         cfg.style = 2;
         cfg.icon_color = 3;
         let restored: Config = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
-        assert_eq!(restored.pxs_style, 2);
+        assert_eq!(restored.pxs_style, crate::pxs::DETAIL);
+        assert_eq!(restored.clarity_mode(), crate::pxs::Clarity::Adaptive);
         assert_eq!(
             (
                 restored.max_fps,

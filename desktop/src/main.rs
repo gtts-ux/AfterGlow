@@ -10,6 +10,7 @@ mod pxs;
 mod settings;
 mod storage;
 mod style;
+mod timeline;
 mod video;
 
 use afterglow_core::{Machine, HZ};
@@ -36,6 +37,7 @@ struct App {
     gba: Option<Box<afterglow_gba::Gba>>,
     game: Game,
     cfg: Config,
+    library_error: Option<String>,
     dir: PathBuf,
     devices: devices::Devices,
     debug: debugger::Debugger,
@@ -64,6 +66,7 @@ struct App {
     filter: usize,
     capture: Option<capture::Run>,
     skip_break: bool,
+    timeline: timeline::Timeline,
 }
 impl App {
     fn new(
@@ -77,10 +80,15 @@ impl App {
         }
         style::configure(&cc.egui_ctx);
         let dir = storage::home();
-        let mut cfg: Config = storage::read(&dir.join("library.json"), 2_000_000)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let (mut cfg, library_error) = match storage::load_config(&dir.join("library.json")) {
+            Ok(cfg) => (cfg, None),
+            Err(error) => (
+                Config::default(),
+                Some(format!(
+                    "Library read failed · {error} · Changes won't be saved"
+                )),
+            ),
+        };
         cfg.normalize();
         style::apply_theme(&cc.egui_ctx, cfg.style);
         for name in cfg.keys.iter_mut().chain(&mut cfg.shoulder_keys) {
@@ -99,6 +107,7 @@ impl App {
             gba: None,
             game,
             cfg,
+            library_error,
             dir,
             devices,
             debug: Default::default(),
@@ -127,7 +136,11 @@ impl App {
             filter: 0,
             capture,
             skip_break: false,
+            timeline: Default::default(),
         };
+        if let Some(error) = app.library_error.clone() {
+            app.notify(error);
+        }
         if let Some(p) = rom {
             app.open(Some(p))
         }
@@ -137,13 +150,13 @@ impl App {
         self.status = Some((s.into(), Instant::now()));
     }
     fn save_config(&mut self) {
-        match serde_json::to_vec_pretty(&self.cfg) {
-            Ok(data) => {
-                if let Err(e) = storage::write(&self.dir.join("library.json"), &data) {
-                    self.notify(e)
-                }
-            }
-            Err(e) => self.notify(e.to_string()),
+        // A failed read must never authorize replacing an existing library with defaults.
+        if let Some(error) = &self.library_error {
+            self.notify(error.clone());
+            return;
+        }
+        if let Err(e) = storage::save_config(&self.dir.join("library.json"), &self.cfg) {
+            self.notify(e);
         }
     }
     fn battery_path(&self, crc: u32) -> PathBuf {
@@ -188,17 +201,16 @@ impl App {
             }
         };
         let mut game = Game::from(&machine, path);
-        // Leaving a GBA cartridge: its save is written before it is dropped.
-        let leaving = self.persist();
-        if leaving.is_ok() {
-            self.gba = None;
-        }
-        if let Err(e) =
-            leaving.and_then(|_| storage::load_battery(&mut machine, &self.battery_path(game.crc)))
+        // Persist first so reopening a cartridge sees its newest data. Commit
+        // the switch only after the incoming battery data has also loaded.
+        if let Err(e) = self
+            .persist()
+            .and_then(|_| storage::load_battery(&mut machine, &self.battery_path(game.crc)))
         {
             self.notify(e);
             return;
         }
+        self.gba = None;
         if let Some(idx) = self.cfg.games.iter().position(|g| g.path == game.path) {
             game.favorite = self.cfg.games.remove(idx).favorite
         }
@@ -222,7 +234,7 @@ impl App {
         self.work = 0.;
         self.frame_count = 0;
     }
-    fn reset_clock(&mut self) {
+    fn resume_clock(&mut self) {
         self.last = Instant::now();
         self.reset_rates();
         self.budget = 0.;
@@ -230,6 +242,10 @@ impl App {
         self.video.invalidate();
         self.pacer.idle();
         self.skip_break = true;
+    }
+    fn reset_clock(&mut self) {
+        self.resume_clock();
+        self.timeline.clear();
     }
     fn reset(&mut self) {
         if self.gba.is_some() {
@@ -278,6 +294,7 @@ impl App {
     }
     fn pause(&mut self) {
         self.paused = !self.paused;
+        self.timeline.ahead = None;
         self.devices.clear();
         self.skip_break = true;
         self.budget = 0.;
@@ -292,6 +309,7 @@ impl App {
         self.debug.trace(&self.machine);
         self.machine.step();
         self.machine.bus.apu.samples.clear();
+        self.timeline.ahead = None;
     }
     fn running(&self) -> bool {
         !self.paused && matches!(self.page, Page::Player | Page::Debugger)
@@ -438,22 +456,39 @@ impl App {
     }
     fn advance(&mut self, ctx: &Context) {
         let now = Instant::now();
-        let dt = now.duration_since(self.last).as_secs_f64().min(0.1);
+        // Never make up more than three frames at once. A computer that cannot
+        // keep up then runs a little slow instead of showing a few pictures a
+        // second.
+        let dt = now.duration_since(self.last).as_secs_f64().min(0.05);
         self.last = now;
+        if self.rewind_held(ctx) {
+            self.rewind(dt);
+            self.devices.rumble(false);
+            self.devices.clear();
+            self.update_rates(now);
+            return;
+        }
+        self.timeline.rewinding = false;
+        let speed = if self.fast || ctx.input(|i| i.key_down(Key::Tab)) {
+            4.
+        } else {
+            self.speed
+        };
+        if self.running() {
+            self.measure_delay(speed <= 1.);
+        } else {
+            self.timeline.ahead = None;
+        }
         if self.running() && self.gba.is_some() {
-            let speed = if self.fast || ctx.input(|i| i.key_down(Key::Tab)) {
-                4.
-            } else {
-                self.speed
-            };
             self.advance_gba(dt, speed);
+            self.record();
+            if speed <= 1. {
+                self.run_ahead();
+            } else {
+                self.timeline.ahead = None;
+            }
             self.work += now.elapsed().as_secs_f64();
         } else if self.running() {
-            let speed = if self.fast || ctx.input(|i| i.key_down(Key::Tab)) {
-                4.
-            } else {
-                self.speed
-            };
             self.budget += dt * HZ as f64 * speed as f64;
             let bus = &self.machine.bus;
             let start = bus.ticks;
@@ -475,7 +510,6 @@ impl App {
                     self.machine.step();
                 }
             }
-            self.work += now.elapsed().as_secs_f64();
             self.frame_count += self.machine.bus.ppu.frames - frames;
             self.budget -= (self.machine.bus.ticks - start) as f64;
             if self.machine.cpu.locked {
@@ -490,6 +524,13 @@ impl App {
                 speed,
                 if self.cfg.muted { 0. } else { self.cfg.volume },
             );
+            self.record();
+            if speed <= 1. {
+                self.run_ahead();
+            } else {
+                self.timeline.ahead = None;
+            }
+            self.work += now.elapsed().as_secs_f64();
         } else {
             self.devices.rumble(false);
             self.devices.clear();
