@@ -1,0 +1,45 @@
+Afterglow 0.4.0 · local Intel Mac · 13 December 2026
+macOS 14.8.2 · rustc 1.100.1 (20ddd0171 2026-11-25)
+
+Afterglow.app/Contents/MacOS/afterglow: Mach-O 64-bit executable x86_64
+Afterglow.app/Contents/Info.plist: OK
+Afterglow.app: valid on disk
+Afterglow.app: satisfies its Designated Requirement
+165f1ce30decc4cb490a732e3284fbe87d31ae02d45e50c649b70572ebfb5708  Afterglow.app/Contents/MacOS/afterglow
+
+cargo fmt --all -- --check passed
+cargo clippy --locked --release --workspace --all-targets -- -D warnings passed
+cargo test --locked --release --workspace
+97 passed, 0 failed
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Packaged app, --smoke
+Window created
+Native run: 479 LCD frames in 8.0173s = 59.746 FPS, core 1.245 ms/frame, audio true (queue 25.19 ms)
+Native smoke checks passed including drop, breakpoint and state restoration
+
+Packaged app, --smoke-settings
+Window created
+Cap 60 FPS, 60.0 UI updates/s, 59.42 LCD frames/s, 1.616 s
+Cap 240 FPS, 109.6 UI updates/s, 59.44 LCD frames/s, 1.615 s
+Cap 30 FPS, 30.0 UI updates/s, 59.47 LCD frames/s, 1.631 s
+Settings checks passed including pointer input, comparison, shortcuts, disk storage, FPS limits, restore and DMG/CGB/GBA PXS textures
+
+Unthrottled core with included homebrew
+PASS	homebrew/Starfall.gb	126403200 clocks in 2.3341s, 771.18 frames/s, 12.91x native, 1796 LCD frames
+Passed 1/1
+
+Diagnostic suites with automatic hardware selection
+Passed 132/138
+0.3.0 results SHA-256  cc86c45c52f565022e7ca1fd45dc7d38cc5eba0c931f388143c010ad01c4ef6d
+0.4.0 results SHA-256  cc86c45c52f565022e7ca1fd45dc7d38cc5eba0c931f388143c010ad01c4ef6d
+See 0.4.0-roms.tsv for the full results, including the failures.

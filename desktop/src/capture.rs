@@ -2,6 +2,8 @@
 use super::*;
 pub struct Run {
     dir: PathBuf,
+    settings_check: bool,
+    view_count: u32,
     frame: u32,
     pending: Option<&'static str>,
     begin: Instant,
@@ -9,11 +11,13 @@ pub struct Run {
     saved: Vec<u8>,
 }
 impl Run {
-    pub fn new(dir: PathBuf) -> Self {
+    pub fn new(dir: PathBuf, settings_check: bool) -> Self {
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("AFTERGLOW_HOME", dir.join("session"));
         Self {
             dir,
+            settings_check,
+            view_count: 0,
             frame: 0,
             pending: None,
             begin: Instant::now(),
@@ -22,6 +26,61 @@ impl Run {
         }
     }
     pub fn inject(&self, raw: &mut RawInput) {
+        if self.settings_check {
+            if matches!(self.frame, 135 | 136 | 148 | 149) {
+                let shortcut = self.frame >= 148;
+                raw.modifiers = if shortcut {
+                    Modifiers::COMMAND
+                } else {
+                    Modifiers::NONE
+                };
+                raw.events.push(Event::Key {
+                    key: if shortcut { Key::Comma } else { Key::Escape },
+                    physical_key: None,
+                    pressed: matches!(self.frame, 135 | 148),
+                    repeat: false,
+                    modifiers: raw.modifiers,
+                });
+                return;
+            }
+            // Exercise the actual hit targets in the default 1160 × 820 viewport.
+            let (start, x, y) = match self.frame {
+                20..=22 => (20, 805., 34.),
+                60..=62 => (60, 805., 34.),
+                86..=88 => (86, 805., 34.),
+                116..=118 => (116, 805., 34.),
+                26..=28 => (26, 294., 261.), // Midnight
+                29..=31 => (29, 361., 444.), // Sky
+                32..=34 => (32, 550., 727.), // 240
+                35..=37 => (35, 846., 292.), // 2x
+                39..=43 => (39, 846., 480.), // hold the dog preview
+                45..=47 => (45, 913., 245.), // Crisp
+                48..=50 => (48, 350., 34.),  // Player
+                65..=67 => (65, 527., 260.), // Paper
+                68..=70 => (68, 975., 292.), // 4x
+                71..=73 => (71, 151., 727.), // 30
+                80..=82 => (80, 350., 34.),
+                91..=93 => (91, 410., 260.),    // Ember
+                94..=96 => (94, 299., 622.),    // slider
+                100..=102 => (100, 982., 122.), // Restore
+                108..=110 => (108, 350., 34.),
+                _ => {
+                    raw.events.push(Event::PointerGone);
+                    return;
+                }
+            };
+            let pos = pos2(x, y);
+            raw.events.push(Event::PointerMoved(pos));
+            if self.frame > start && !matches!(self.frame, 41 | 42) {
+                raw.events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: self.frame == start + 1,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            return;
+        }
         if self.frame == 270 {
             raw.dropped_files.push(DroppedFile {
                 path: Some(self.dir.join("Starfall external.gb")),
@@ -65,10 +124,28 @@ impl Run {
                             .unwrap()
                             .write_image_data(&pixels)
                             .unwrap();
+                        if matches!(name, "SettingsDefault" | "Compare" | "Settings") {
+                            // Compare only the sprite, excluding all theme-dependent chrome.
+                            let region = rect(706., 350., 278., 278.);
+                            let dog = image.region(&region, Some(i.pixels_per_point()));
+                            let rgba: Vec<_> =
+                                dog.pixels.iter().flat_map(|p| p.to_array()).collect();
+                            match name {
+                                "SettingsDefault" => self.saved = rgba,
+                                "Compare" => {
+                                    assert!(self.saved == rgba, "hold must show native pixels")
+                                }
+                                _ => assert!(self.saved != rgba, "release must restore PXS"),
+                            }
+                        }
                     }
                 }
             }
         });
+        if self.settings_check {
+            self.settings(ctx, app);
+            return;
+        }
         let mut capture = None;
         if self.frame == 119 && self.begin.elapsed().as_secs_f64() < 8.0 {
             return;
@@ -166,6 +243,186 @@ impl Run {
             assert!(self.pending.is_none());
             self.pending = Some(name);
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()))
+        }
+        self.frame += 1;
+    }
+
+    fn settings(&mut self, ctx: &Context, app: &mut App) {
+        let mut capture = None;
+        match self.frame {
+            19 | 55 | 84 => {
+                if self.view_count == 0 {
+                    self.begin = Instant::now();
+                    self.start_lcd = app.machine.bus.ppu.frames;
+                }
+                let s = self.begin.elapsed().as_secs_f64();
+                if s < 1.6 {
+                    self.view_count += 1;
+                    return;
+                }
+                let views = f64::from(self.view_count) / s;
+                let lcd = (app.machine.bus.ppu.frames - self.start_lcd) as f64 / s;
+                println!(
+                    "Cap {} FPS, {:.1} UI updates/s, {:.2} LCD frames/s, {:.3} s",
+                    app.cfg.max_fps, views, lcd, s
+                );
+                assert!(views <= f64::from(app.cfg.max_fps) + 2.);
+                assert!(
+                    app.view_fps.round() <= f64::from(app.cfg.max_fps),
+                    "UI FPS readout was {:.2}",
+                    app.view_fps
+                );
+                assert!(
+                    (57.0..=62.0).contains(&lcd),
+                    "game frame rate was {lcd:.2} FPS"
+                );
+                assert!(
+                    (app.fps - lcd).abs() < 3.0,
+                    "player FPS readout was {:.2}",
+                    app.fps
+                );
+                self.view_count = 0;
+                capture = Some(match self.frame {
+                    55 => "PXS2",
+                    84 => "PXS4",
+                    _ => "Native",
+                });
+            }
+            25 => {
+                assert!(app.page == Page::Settings);
+                capture = Some("SettingsDefault");
+            }
+            41 => capture = Some("Compare"),
+            45 => {
+                println!(
+                    "Settings applied {:?}",
+                    (
+                        app.cfg.style,
+                        app.cfg.icon_color,
+                        app.cfg.max_fps,
+                        app.cfg.pxs
+                    )
+                );
+                assert_eq!(
+                    (
+                        app.cfg.style,
+                        app.cfg.icon_color,
+                        app.cfg.max_fps,
+                        app.cfg.pxs
+                    ),
+                    (1, 2, 240, 2)
+                );
+                capture = Some("Settings");
+            }
+            53 => {
+                assert!(app.page == Page::Player);
+                assert_eq!(app.video.size(), Some([320, 288]));
+                let cfg: Config =
+                    serde_json::from_slice(&std::fs::read(app.dir.join("library.json")).unwrap())
+                        .unwrap();
+                assert_eq!(cfg.pxs_style, 1);
+                assert_eq!(
+                    (cfg.style, cfg.icon_color, cfg.max_fps, cfg.pxs),
+                    (1, 2, 240, 2)
+                );
+            }
+            78 => {
+                assert_eq!((app.cfg.style, app.cfg.max_fps, app.cfg.pxs), (3, 30, 4));
+                capture = Some("Paper");
+            }
+            83 => {
+                assert_eq!(app.cfg.pxs_style, 1);
+                assert_eq!(app.video.size(), Some([640, 576]));
+            }
+            85 => {
+                // Capture all three filters on exactly the same game frame.
+                match self.view_count {
+                    0 => app.paused = true,
+                    2 => capture = Some("Crisp"),
+                    5 => app.cfg.pxs_style = 0,
+                    8 => capture = Some("Smooth"),
+                    11 => app.cfg.pxs_style = 2,
+                    14 => capture = Some("Clean"),
+                    17 => {
+                        app.cfg.pxs_style = 1;
+                        app.paused = false;
+                    }
+                    _ => {}
+                }
+                self.view_count += 1;
+                if self.view_count < 18 {
+                    if let Some(name) = capture {
+                        assert!(self.pending.is_none());
+                        self.pending = Some(name);
+                        ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
+                    }
+                    return;
+                }
+                self.view_count = 0;
+            }
+            98 => {
+                assert_eq!(app.cfg.style, 2);
+                assert!((90..=130).contains(&app.cfg.max_fps));
+                capture = Some("Ember");
+            }
+            106 => assert_eq!(
+                (
+                    app.cfg.style,
+                    app.cfg.icon_color,
+                    app.cfg.max_fps,
+                    app.cfg.pxs
+                ),
+                (0, 0, 60, 1)
+            ),
+            114 => {
+                assert_eq!(app.cfg.pxs_style, 0);
+                assert_eq!(app.video.size(), Some([160, 144]));
+            }
+            121 => ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(920., 650.))),
+            133 => capture = Some("Compact"),
+            138 => {
+                assert!(app.page == Page::Player);
+                // Exercise both RGB555 paths on paused, in-memory test cartridges.
+                let mut color = storage::STARFALL.to_vec();
+                color[0x143] = 0x80;
+                app.machine = Machine::new(color).unwrap();
+                assert!(app.machine.bus.is_color());
+                app.paused = true;
+                app.cfg.pxs = 4;
+                app.cfg.pxs_style = 2;
+                app.reset_clock();
+            }
+            140 => {
+                assert_eq!(app.video.size(), Some([640, 576]));
+                let mut rom = vec![0; 0xc0];
+                rom[0xb2] = 0x96;
+                app.gba = Some(Box::new(afterglow_gba::Gba::new(rom).unwrap()));
+                app.reset_clock();
+            }
+            142 => {
+                assert_eq!(app.video.size(), Some([960, 640]));
+                app.cfg.pxs = 2;
+            }
+            144 => {
+                assert_eq!(app.video.size(), Some([480, 320]));
+                app.cfg.pxs = 1;
+            }
+            146 => {
+                assert_eq!(app.video.size(), Some([240, 160]));
+                app.cfg.pxs_style = 0;
+            }
+            152 => {
+                assert!(app.page == Page::Settings);
+                assert!(self.pending.is_none());
+                println!("Settings checks passed including pointer input, comparison, shortcuts, disk storage, FPS limits, restore and DMG/CGB/GBA PXS textures");
+                ctx.send_viewport_cmd(ViewportCommand::Close)
+            }
+            _ => {}
+        }
+        if let Some(name) = capture {
+            assert!(self.pending.is_none());
+            self.pending = Some(name);
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
         }
         self.frame += 1;
     }

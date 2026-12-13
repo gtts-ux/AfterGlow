@@ -55,6 +55,14 @@ Each DMA cycle transfers a byte into OAM after a startup delay, with source-page
 
 OAM scan admits the first ten intersecting objects. Background and window fetching uses a tile index and two bitplane reads, with separate sampling of vertical scroll. An eight-pixel row drains while the next is fetched. Objects stall the fetcher and merge into a separate eight-pixel ring. Object priority resolves before comparison to the raw background index. The final palette lookup happens as the pixel reaches the LCD. The timing model allows a palette change to affect a pixel during the last few dots after HBlank has been signaled. A window disable takes effect at the next tile-map read while previously queued pixels remain available. [Raster tests](RASTER.md) measure the limits of these rules.
 
+### Desktop display
+
+The [display pipeline](../desktop/src/video.rs) accepts palette indices or RGB555 colors. It caches the last native frame, its dimensions, the LCD blanking state and the selected options. This lets a change in PXS update a paused frame and avoids reprocessing identical images at high refresh rates. A cartridge switch, reset or state load invalidates the cache.
+
+LCD persistence blends the two latest distinct native images and settles on the next unchanged frame. [PXS](../desktop/src/pxs.rs) interpolates these colors. The optional pixel grid follows the original LCD spacing. The renderer uses nearest-neighbor sampling and preserves the original aspect ratio. The debugger, save states and the verification tool read the unfiltered data.
+
+The [presentation clock](../desktop/src/pacing.rs) schedules window updates independently of emulated hardware. Short scheduling delays preserve the next deadline. Longer stalls start a new interval. The interface measures redraws independently of completed LCD frames. See the [display guide](SETTINGS.md) for measurements and examples.
+
 ### Audio and device output
 
 [APU](../core/src/apu.rs) implements two pulse generators, channel 1 frequency sweep, the 32-sample wave channel and a configurable noise shift register. Divider edges drive length, sweep and envelope clocks. DAC enable, stereo routing and master gains set a piecewise constant signal. The integrator uses the ratio 375 / 32,768 for 48 kHz output from 4,194,304 Hz and carries any fractional sample across the boundary. A high-pass stage models output coupling. When no oscillator edge is due, one integration covers four ticks. The reference regression compares those batches to four individual ticks, including serialized state and samples.

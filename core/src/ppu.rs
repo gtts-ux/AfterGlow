@@ -273,6 +273,12 @@ impl Ppu {
         self.lcdc & 0x80 != 0
     }
 
+    /// Powering the LCD off clears the displayed image without incrementing
+    /// the frame counter. It stays blank through the first scan after startup.
+    pub fn lcd_blanked(&self) -> bool {
+        !self.enabled() || self.first_frame
+    }
+
     pub fn read(&self, addr: u16) -> u8 {
         match addr {
             // The read lock arrives a machine cycle ahead of the visible
@@ -997,6 +1003,23 @@ mod tests {
         assert_eq!((p.mode, p.ly, p.dot), (OAM, 0, 0));
         advance(&mut p, 70224);
         assert_eq!(p.frames, 2);
+    }
+
+    #[test]
+    fn lcd_power_cycle_invalidates_display_before_next_frame() {
+        let mut p = line_zero();
+        let mut flags = 0;
+        let frames = p.frames;
+        p.frame[0] = 3;
+        assert!(!p.lcd_blanked());
+        p.write(0xff40, 0, &mut flags);
+        assert!(p.lcd_blanked());
+        p.write(0xff40, 0x91, &mut flags);
+        assert_eq!(p.frames, frames);
+        assert_eq!(p.frame[0], 0);
+        assert!(p.lcd_blanked());
+        advance(&mut p, 70224);
+        assert!(!p.lcd_blanked());
     }
 
     #[test]

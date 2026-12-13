@@ -2,14 +2,142 @@ use eframe::egui::*;
 pub const fn rgb(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
-pub const BG: Color32 = rgb(0x101214);
-pub const PANEL: Color32 = rgb(0x17191c);
-pub const BOX: Color32 = rgb(0x212429);
-pub const LINE: Color32 = rgb(0x303338);
-pub const TEXT: Color32 = rgb(0xf2f4f4);
-pub const MUTED: Color32 = rgb(0x9ca3aa);
-pub const ACCENT: Color32 = rgb(0xc0f58a);
-pub const INK: Color32 = rgb(0x182318);
+/// Application colors. Cartridge palettes and icon colors are independent.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Theme {
+    pub name: &'static str,
+    pub dark: bool,
+    pub bg: Color32,
+    pub panel: Color32,
+    pub box_fill: Color32,
+    pub line: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub accent: Color32,
+    pub ink: Color32,
+    pub selection: Color32,
+    pub stage: Color32,
+    pub dot: Color32,
+    pub warning: Color32,
+    pub danger: Color32,
+}
+
+pub const THEMES: [Theme; 4] = [
+    Theme {
+        name: "Graphite",
+        dark: true,
+        bg: rgb(0x101214),
+        panel: rgb(0x17191c),
+        box_fill: rgb(0x212429),
+        line: rgb(0x303338),
+        text: rgb(0xf2f4f4),
+        muted: rgb(0x9ca3aa),
+        accent: rgb(0xc0f58a),
+        ink: rgb(0x182318),
+        selection: rgb(0x263329),
+        stage: rgb(0x161b1c),
+        dot: rgb(0x292d30),
+        warning: rgb(0xffbf72),
+        danger: rgb(0xff937d),
+    },
+    Theme {
+        name: "Midnight",
+        dark: true,
+        bg: rgb(0x0b1325),
+        panel: rgb(0x111c31),
+        box_fill: rgb(0x1a2941),
+        line: rgb(0x31425f),
+        text: rgb(0xe9f2ff),
+        muted: rgb(0xa1b7d6),
+        accent: rgb(0x83d1ff),
+        ink: rgb(0x0d2542),
+        selection: rgb(0x1f364e),
+        stage: rgb(0x142440),
+        dot: rgb(0x2b405f),
+        warning: rgb(0xffd192),
+        danger: rgb(0xff998c),
+    },
+    Theme {
+        name: "Ember",
+        dark: true,
+        bg: rgb(0x201615),
+        panel: rgb(0x2a1d1b),
+        box_fill: rgb(0x3a2825),
+        line: rgb(0x503a34),
+        text: rgb(0xfff2de),
+        muted: rgb(0xcfafa3),
+        accent: rgb(0xffad70),
+        ink: rgb(0x331b10),
+        selection: rgb(0x452923),
+        stage: rgb(0x31201b),
+        dot: rgb(0x533930),
+        warning: rgb(0xffd875),
+        danger: rgb(0xff938c),
+    },
+    Theme {
+        name: "Paper",
+        dark: false,
+        bg: rgb(0xeeefeb),
+        panel: rgb(0xfafbf8),
+        box_fill: rgb(0xe1e6e1),
+        line: rgb(0xc4cec9),
+        text: rgb(0x142829),
+        muted: rgb(0x465655),
+        accent: rgb(0x075d4a),
+        ink: rgb(0xfbfffc),
+        selection: rgb(0xcbe4dc),
+        stage: rgb(0xe2e7e1),
+        dot: rgb(0xb7c4c0),
+        warning: rgb(0x7d4300),
+        danger: rgb(0x9f2034),
+    },
+];
+
+/// Resolve from this UI's visuals so widgets in a single frame always agree,
+/// even on the frame that changes styles.
+pub fn theme(ui: &Ui) -> &'static Theme {
+    let bg = ui.visuals().panel_fill;
+    THEMES.iter().find(|t| t.bg == bg).unwrap_or(&THEMES[0])
+}
+
+pub fn apply_theme(ctx: &Context, index: usize) {
+    let t = THEMES.get(index).unwrap_or(&THEMES[0]);
+    let mut v = if t.dark {
+        ctx.set_theme(eframe::egui::Theme::Dark);
+        Visuals::dark()
+    } else {
+        ctx.set_theme(eframe::egui::Theme::Light);
+        Visuals::light()
+    };
+    v.panel_fill = t.bg;
+    v.window_fill = t.panel;
+    v.window_stroke.color = t.line;
+    v.faint_bg_color = t.box_fill;
+    v.extreme_bg_color = t.bg;
+    v.code_bg_color = t.box_fill;
+    v.override_text_color = Some(t.text);
+    v.warn_fg_color = t.warning;
+    v.error_fg_color = t.danger;
+    v.hyperlink_color = t.accent;
+    v.selection.bg_fill = t.selection;
+    v.selection.stroke = Stroke::new(1.0_f32, t.accent);
+    v.text_cursor.stroke.color = t.accent;
+    for (widget, fill, border) in [
+        (&mut v.widgets.noninteractive, t.panel, t.line),
+        (&mut v.widgets.inactive, t.box_fill, t.line),
+        (&mut v.widgets.hovered, t.line, t.muted),
+        (&mut v.widgets.active, t.selection, t.accent),
+        (&mut v.widgets.open, t.selection, t.accent),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke.color = border;
+        widget.fg_stroke.color = t.text;
+    }
+    ctx.set_visuals(v);
+    ctx.request_repaint();
+}
+
 pub const PALETTES: [(&str, [u32; 4]); 6] = [
     ("Meadow", [0xe1f6b3, 0x98c87a, 0x437466, 0x122f33]),
     ("DMG", [0x9bbc0f, 0x8bac0f, 0x306230, 0x0f380f]),
@@ -37,21 +165,8 @@ pub fn configure(ctx: &Context) {
         f.families.get_mut(&family).unwrap().insert(0, name.into());
     }
     ctx.set_fonts(f);
-    let mut v = Visuals::dark();
-    v.panel_fill = BG;
-    v.window_fill = PANEL;
-    v.extreme_bg_color = BG;
-    v.override_text_color = Some(TEXT);
-    v.selection.bg_fill = rgb(0x415944);
-    v.selection.stroke = Stroke::new(1_f32, ACCENT);
-    v.widgets.inactive.bg_fill = BOX;
-    v.widgets.inactive.weak_bg_fill = BOX;
-    v.widgets.hovered.bg_fill = LINE;
-    v.widgets.hovered.weak_bg_fill = LINE;
-    v.widgets.active.bg_fill = rgb(0x3c5042);
-    v.widgets.active.weak_bg_fill = rgb(0x3c5042);
-    ctx.set_visuals(v);
-    ctx.style_mut(|s| {
+    apply_theme(ctx, 0);
+    ctx.all_styles_mut(|s| {
         s.animation_time = 0.15;
         s.spacing.item_spacing = vec2(8., 8.);
         s.spacing.button_padding = vec2(10., 6.);
@@ -116,7 +231,7 @@ pub fn label_fit(ui: &Ui, r: Rect, s: &str, size: f32, c: Color32) {
         .galley(pos2(r.left(), r.center().y - g.size().y / 2.), g, c);
 }
 pub fn line(ui: &Ui, x: f32, y: f32, w: f32) {
-    fill(ui, rect(x, y, w, 1.), 0, LINE)
+    fill(ui, rect(x, y, w, 1.), 0, theme(ui).line)
 }
 pub fn hit(ui: &Ui, r: Rect) -> Response {
     ui.interact(
@@ -127,6 +242,7 @@ pub fn hit(ui: &Ui, r: Rect) -> Response {
     .on_hover_cursor(CursorIcon::PointingHand)
 }
 pub fn button(ui: &Ui, r: Rect, s: &str, active: bool) -> Response {
+    let colors = theme(ui);
     let a = hit(ui, r);
     let t = ui.ctx().animate_bool(a.id.with("hover"), a.hovered());
     let b = if a.is_pointer_button_down_on() {
@@ -139,39 +255,62 @@ pub fn button(ui: &Ui, r: Rect, s: &str, active: bool) -> Response {
         b,
         8,
         if active {
-            ACCENT
+            colors.accent
         } else {
-            Color32::from_gray((35. + 20. * t) as u8)
+            colors.box_fill.lerp_to_gamma(colors.line, t)
         },
     );
-    center(ui, b, s, 14., if active { INK } else { TEXT });
+    center(ui, b, s, 14., if active { colors.ink } else { colors.text });
     a
 }
 pub fn toggle(ui: &Ui, x: f32, y: f32, s: &str, on: &mut bool) {
+    let colors = theme(ui);
     let a = hit(ui, rect(x, y - 16., 244., 32.));
     if a.clicked() {
         *on = !*on
     }
     let t = ui.ctx().animate_bool(a.id.with("switch"), *on);
     let r = rect(x + 206., y - 10., 38., 20.);
-    text(ui, x, y, s, 14., if a.hovered() { ACCENT } else { TEXT });
-    fill(ui, r, 10, if *on { ACCENT } else { rgb(0x40444b) });
+    text(
+        ui,
+        x,
+        y,
+        s,
+        14.,
+        if a.hovered() {
+            colors.accent
+        } else {
+            colors.text
+        },
+    );
+    fill(
+        ui,
+        r,
+        10,
+        if *on {
+            colors.accent
+        } else {
+            colors.line.lerp_to_gamma(colors.muted, 0.3)
+        },
+    );
     ui.painter().circle_filled(
         pos2(x + 216. + 18. * t, y),
         7.,
-        if *on { INK } else { TEXT },
+        if *on { colors.ink } else { colors.text },
     );
 }
-pub fn mark(ui: &Ui, x: f32, y: f32) {
-    for (i, c) in [ACCENT, rgb(0x8ccf8a), rgb(0x5ca783)]
-        .into_iter()
-        .enumerate()
-    {
+pub fn mark(ui: &Ui, x: f32, y: f32, color: Color32) {
+    // The icon colors target a dark backing, even on a light toolbar.
+    if !theme(ui).dark {
+        fill(ui, rect(x - 5., y - 8.5, 39., 39.), 10, THEMES[0].panel);
+    }
+    let bars = crate::icon::bars([color.r(), color.g(), color.b()]);
+    for (i, [r, g, b]) in bars.into_iter().enumerate() {
         fill(
             ui,
             rect(x + 6. - i as f32 * 3., y + 8. * i as f32, 23., 6.),
             2,
-            c,
+            Color32::from_rgb(r, g, b),
         )
     }
 }
@@ -193,6 +332,13 @@ pub fn glyph(ui: &Ui, c: Pos2, id: &str, col: Color32) {
         ));
     };
     match id {
+        "settings" => {
+            for (x, y) in [(-3., -6.), (3., 0.), (-3., 6.)] {
+                p.line_segment([at(-9., y), at(x - 2.3, y)], stroke);
+                p.circle_stroke(at(x, y), 2.3, stroke);
+                p.line_segment([at(x + 2.3, y), at(9., y)], stroke);
+            }
+        }
         "plus" => {
             path(&[(-6., 0.), (6., 0.)]);
             path(&[(0., -6.), (0., 6.)])
@@ -285,6 +431,7 @@ pub fn glyph(ui: &Ui, c: Pos2, id: &str, col: Color32) {
     }
 }
 pub fn tool(ui: &Ui, r: Rect, id: &str, tip: &str, accent: bool) -> bool {
+    let colors = theme(ui);
     let a = hit(ui, r).on_hover_text(tip);
     let t = ui.ctx().animate_bool(a.id.with("hover"), a.hovered());
     fill(
@@ -296,11 +443,58 @@ pub fn tool(ui: &Ui, r: Rect, id: &str, tip: &str, accent: bool) -> bool {
         },
         10,
         if accent {
-            ACCENT
+            colors.accent
         } else {
-            Color32::from_white_alpha((t * 22.) as u8)
+            colors.box_fill.lerp_to_gamma(colors.line, t)
         },
     );
-    glyph(ui, r.center(), id, if accent { INK } else { TEXT });
+    glyph(
+        ui,
+        r.center(),
+        id,
+        if accent { colors.ink } else { colors.text },
+    );
     a.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switch_styles_across_dark_and_light_contexts() {
+        let ctx = Context::default();
+        for index in [0, 3, 1, 2, usize::MAX] {
+            apply_theme(&ctx, index);
+            let expected = THEMES.get(index).unwrap_or(&THEMES[0]);
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    assert_eq!(theme(ui), expected);
+                    assert_eq!(ui.visuals().dark_mode, expected.dark);
+                    assert_eq!(ui.visuals().text_color(), expected.text);
+                    assert_eq!(ui.visuals().selection.stroke.color, expected.accent);
+                });
+            });
+        }
+    }
+
+    #[test]
+    fn text_remains_legible_on_each_surface() {
+        fn luminance(c: Color32) -> f32 {
+            let [r, g, b, _] = Rgba::from(c).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        fn contrast(a: Color32, b: Color32) -> f32 {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        }
+        for t in THEMES {
+            assert!(contrast(t.ink, t.accent) >= 4.5, "{}", t.name);
+            for fg in [t.text, t.muted, t.accent, t.warning, t.danger] {
+                for bg in [t.bg, t.panel, t.box_fill, t.line, t.selection] {
+                    assert!(contrast(fg, bg) >= 4.5, "{} {fg:?} on {bg:?}", t.name);
+                }
+            }
+        }
+    }
 }

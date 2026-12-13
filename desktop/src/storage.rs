@@ -51,6 +51,13 @@ pub struct Config {
     pub scale: usize,
     pub slot: u8,
     pub muted: bool,
+    pub max_fps: u16,
+    pub style: usize,
+    pub icon_color: usize,
+    /// 1 leaves the original pixels untouched.
+    pub pxs: usize,
+    /// 0 smooth, 1 crisp, 2 clean.
+    pub pxs_style: usize,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -75,6 +82,32 @@ impl Default for Config {
             scale: 0,
             slot: 1,
             muted: false,
+            max_fps: 60,
+            style: 0,
+            icon_color: 0,
+            pxs: 1,
+            pxs_style: 0,
+        }
+    }
+}
+impl Config {
+    pub fn normalize(&mut self) {
+        self.palette = self.palette.min(crate::style::PALETTES.len() - 1);
+        self.scale = self.scale.min(4);
+        self.slot = self.slot.clamp(1, 9);
+        self.volume = self.volume.clamp(0., 1.);
+        self.max_fps = self.max_fps.clamp(30, 240);
+        if self.pxs_style > 2 {
+            self.pxs_style = 0
+        }
+        if self.style >= crate::style::THEMES.len() {
+            self.style = 0
+        }
+        if self.icon_color >= crate::settings::COLORS.len() {
+            self.icon_color = 0
+        }
+        if !matches!(self.pxs, 1 | 2 | 4) {
+            self.pxs = 1
         }
     }
 }
@@ -126,6 +159,40 @@ pub fn home() -> PathBuf {
 mod tests {
     use super::*;
     use eframe::egui::Key;
+    #[test]
+    fn settings_migrate_clamp_and_roundtrip() {
+        let old: Config = serde_json::from_str(r#"{"volume":0.2,"grid":true}"#).unwrap();
+        assert_eq!(
+            (old.max_fps, old.pxs, old.icon_color, old.style),
+            (60, 1, 0, 0)
+        );
+        assert!(old.grid);
+        assert_eq!(old.pxs_style, 0);
+        let mut cfg: Config =
+            serde_json::from_str(r#"{"max_fps":300,"pxs":3,"icon_color":200,"style":200}"#)
+                .unwrap();
+        cfg.normalize();
+        assert_eq!(
+            (cfg.max_fps, cfg.pxs, cfg.icon_color, cfg.style),
+            (240, 1, 0, 0)
+        );
+        cfg.pxs = 4;
+        cfg.pxs_style = 2;
+        cfg.style = 2;
+        cfg.icon_color = 3;
+        let restored: Config = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
+        assert_eq!(restored.pxs_style, 2);
+        assert_eq!(
+            (
+                restored.max_fps,
+                restored.pxs,
+                restored.icon_color,
+                restored.style
+            ),
+            (240, 4, 3, 2)
+        );
+    }
+
     #[test]
     fn defaults_use_canonical_key_names_and_survive_serialization() {
         let cfg = Config::default();

@@ -122,21 +122,4 @@ impl App {
             vec2(160., 144.)
         }
     }
-
-    pub fn gba_texture(&mut self, ctx: &Context) {
-        let Some(gba) = &self.gba else { return };
-        if self.texture.is_some() && self.last_frame == gba.bus.frames {
-            return;
-        }
-        let mut image = ColorImage::new([WIDTH, HEIGHT], Color32::BLACK);
-        for (out, &v) in image.pixels.iter_mut().zip(&gba.bus.ppu.frame) {
-            *out = player::rgb555(v);
-        }
-        if let Some(t) = &mut self.texture {
-            t.set(image, TextureOptions::NEAREST)
-        } else {
-            self.texture = Some(ctx.load_texture("LCD", image, TextureOptions::NEAREST))
-        }
-        self.last_frame = gba.bus.frames;
-    }
 }

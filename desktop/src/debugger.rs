@@ -59,10 +59,15 @@ fn field(ui: &mut Ui, s: &mut String, n: usize, hint: &str) -> Response {
 }
 fn section(ui: &mut Ui, s: &str) {
     ui.add_space(5.);
-    ui.label(RichText::new(s).size(16.).color(TEXT));
+    ui.label(RichText::new(s).size(16.).color(theme(ui).text));
 }
 fn mlabel(ui: &mut Ui, s: String) {
-    ui.label(RichText::new(s).monospace().size(14.).color(MUTED));
+    ui.label(
+        RichText::new(s)
+            .monospace()
+            .size(14.)
+            .color(theme(ui).muted),
+    );
 }
 impl App {
     pub fn inspector(&mut self, ui: &mut Ui, r: Rect) {
@@ -116,6 +121,7 @@ impl App {
         });
     }
     fn processor(&mut self, ui: &mut Ui) {
+        let colors = theme(ui);
         let m = &self.machine;
         let c = &m.cpu;
         section(ui, "Registers");
@@ -131,11 +137,15 @@ impl App {
                     ("SP", c.sp),
                     ("PC", c.pc),
                 ] {
-                    ui.label(RichText::new(reg).monospace().color(MUTED));
+                    ui.label(RichText::new(reg).monospace().color(colors.muted));
                     ui.label(
                         RichText::new(format!("{v:04X}"))
                             .monospace()
-                            .color(if reg == "PC" { ACCENT } else { TEXT })
+                            .color(if reg == "PC" {
+                                colors.accent
+                            } else {
+                                colors.text
+                            })
                             .size(17.),
                     );
                     if matches!(reg, "BC" | "HL" | "PC") {
@@ -154,8 +164,8 @@ impl App {
                 ui.label(
                     RichText::new(format!(" {s} "))
                         .monospace()
-                        .background_color(if on { ACCENT } else { BOX })
-                        .color(if on { INK } else { MUTED }),
+                        .background_color(if on { colors.accent } else { colors.box_fill })
+                        .color(if on { colors.ink } else { colors.muted }),
                 );
             }
             ui.label(if c.halted {
@@ -213,11 +223,11 @@ impl App {
                 if breakpoint { "●" } else { " " }
             );
             let color = if breakpoint {
-                rgb(0xff937d)
+                colors.danger
             } else if i == 0 {
-                ACCENT
+                colors.accent
             } else {
-                TEXT
+                colors.text
             };
             if ui
                 .add(
@@ -234,6 +244,7 @@ impl App {
         }
     }
     fn memory(&mut self, ui: &mut Ui) {
+        let colors = theme(ui);
         section(ui, "Memory editor");
         ui.label(
             "Hexadecimal address and byte. ROM writes control banking. Editing pauses execution.",
@@ -256,7 +267,7 @@ impl App {
                     self.paused = true;
                     self.devices.clear();
                     self.machine.bus.poke(addr, v);
-                    self.last_frame = u64::MAX;
+                    self.video.invalidate();
                 }
             }
         });
@@ -292,7 +303,7 @@ impl App {
                     ui.label(
                         RichText::new(format!("{base:04X} "))
                             .monospace()
-                            .color(MUTED),
+                            .color(colors.muted),
                     );
                     for col in 0..8 {
                         let a = base + col;
@@ -300,7 +311,11 @@ impl App {
                         let t = RichText::new(format!("{v:02X}"))
                             .monospace()
                             .size(14.)
-                            .color(if addr == a { ACCENT } else { TEXT });
+                            .color(if addr == a {
+                                colors.accent
+                            } else {
+                                colors.text
+                            });
                         if ui
                             .add(Label::new(t).sense(Sense::click()))
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -315,6 +330,7 @@ impl App {
             });
     }
     fn video(&mut self, ui: &mut Ui) {
+        let colors = theme(ui);
         let d = &mut self.debug;
         ui.horizontal(|ui| {
             for (j, s) in ["Tiles", "Background", "Sprites"].iter().enumerate() {
@@ -322,20 +338,20 @@ impl App {
             }
         });
         let p = &self.machine.bus.ppu;
-        let colors = PALETTES[self.cfg.palette].1.map(rgb);
+        let shades = PALETTES[self.cfg.palette].1.map(rgb);
         let (w, h, scale) = [(128, 192, 3.), (256, 256, 1.5), (80, 64, 4.)][d.view];
-        let mut image = ColorImage::new([w, h], BG);
+        let mut image = ColorImage::new([w, h], colors.bg);
         for y in 0..h {
             for x in 0..w {
                 let pixel = match d.view {
                     0 => {
                         let base = ((y / 8) * 16 + x / 8) * 16 + (y % 8) * 2;
                         let shift = 7 - x % 8;
-                        colors[((p.vram[base] >> shift & 1)
+                        shades[((p.vram[base] >> shift & 1)
                             | ((p.vram[base + 1] >> shift & 1) << 1))
                             as usize]
                     }
-                    1 => colors[p.bg_pixel(x as u8, y as u8) as usize],
+                    1 => shades[p.bg_pixel(x as u8, y as u8) as usize],
                     _ => {
                         let at = ((y / 16) * 10 + x / 8) * 4;
                         let flag = p.oam[at + 3];
@@ -359,9 +375,9 @@ impl App {
                         let shade =
                             (p.vram[base] >> shift & 1) | ((p.vram[base + 1] >> shift & 1) << 1);
                         if shade == 0 {
-                            BOX
+                            colors.box_fill
                         } else {
-                            colors[((p.read(0xff48 + ((flag >> 4) & 1) as u16) >> (shade * 2)) & 3)
+                            shades[((p.read(0xff48 + ((flag >> 4) & 1) as u16) >> (shade * 2)) & 3)
                                 as usize]
                         }
                     }
@@ -434,6 +450,7 @@ impl App {
         );
     }
     fn peripherals(&self, ui: &mut Ui) {
+        let colors = theme(ui);
         let b = &self.machine.bus;
         section(ui, "Interrupts");
         mlabel(
@@ -453,7 +470,11 @@ impl App {
                     if req { "requested" } else { "clear" }
                 ))
                 .monospace()
-                .color(if req && enabled { ACCENT } else { MUTED }),
+                .color(if req && enabled {
+                    colors.accent
+                } else {
+                    colors.muted
+                }),
             );
         }
         section(ui, "Timers & serial");
@@ -481,7 +502,11 @@ impl App {
             ui.horizontal(|ui| {
                 ui.monospace(format!("{name:8}"));
                 let level = b.apu.levels[i].abs().min(1.);
-                ui.add(ProgressBar::new(level).desired_width(218.).fill(ACCENT));
+                ui.add(
+                    ProgressBar::new(level)
+                        .desired_width(218.)
+                        .fill(colors.accent),
+                );
                 ui.monospace(if b.peek(0xff26) & (1 << i) != 0 {
                     "ON"
                 } else {

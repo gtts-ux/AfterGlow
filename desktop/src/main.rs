@@ -4,9 +4,13 @@ mod debugger;
 mod devices;
 mod gba;
 mod icon;
+mod pacing;
 mod player;
+mod pxs;
+mod settings;
 mod storage;
 mod style;
+mod video;
 
 use afterglow_core::{Machine, HZ};
 use eframe::egui::*;
@@ -23,6 +27,7 @@ enum Page {
     Library,
     Debugger,
     Controls,
+    Settings,
 }
 
 struct App {
@@ -41,7 +46,7 @@ struct App {
     full: bool,
     last: Instant,
     save_time: Instant,
-    measure: Instant,
+    measure: Option<Instant>,
     frame_count: u64,
     fps: f64,
     core_ms: f64,
@@ -50,10 +55,11 @@ struct App {
     keys: u8,
     status: Option<(String, Instant)>,
     binding: Option<(bool, usize)>,
-    texture: Option<TextureHandle>,
-    previous: Vec<u8>,
-    previous_color: Vec<u16>,
-    last_frame: u64,
+    video: video::Video,
+    options: settings::Preferences,
+    pacer: pacing::Pacer,
+    view_frames: u64,
+    view_fps: f64,
     search: String,
     filter: usize,
     capture: Option<capture::Run>,
@@ -75,10 +81,8 @@ impl App {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        cfg.palette = cfg.palette.min(PALETTES.len() - 1);
-        cfg.scale = cfg.scale.min(4);
-        cfg.slot = cfg.slot.clamp(1, 9);
-        cfg.volume = cfg.volume.clamp(0., 1.);
+        cfg.normalize();
+        style::apply_theme(&cc.egui_ctx, cfg.style);
         for name in &mut cfg.keys {
             if let Some(key) = Key::from_name(name) {
                 *name = key.name().to_owned()
@@ -105,7 +109,7 @@ impl App {
             full: false,
             last: now,
             save_time: now,
-            measure: now,
+            measure: None,
             frame_count: 0,
             fps: 0.,
             core_ms: 0.,
@@ -114,10 +118,11 @@ impl App {
             keys: 0,
             status: None,
             binding: None,
-            texture: None,
-            previous: vec![0; 160 * 144],
-            previous_color: vec![0x7fff; 160 * 144],
-            last_frame: u64::MAX,
+            video: Default::default(),
+            options: Default::default(),
+            pacer: Default::default(),
+            view_frames: 0,
+            view_fps: 0.,
             search: String::new(),
             filter: 0,
             capture,
@@ -208,20 +213,22 @@ impl App {
         self.reset_clock();
         self.save_config();
     }
-    fn reset_clock(&mut self) {
-        self.last = Instant::now();
-        self.measure = self.last;
+    fn reset_rates(&mut self) {
+        self.measure = None;
+        self.view_frames = 0;
+        self.view_fps = 0.;
         self.fps = 0.;
         self.core_ms = 0.;
         self.work = 0.;
         self.frame_count = 0;
+    }
+    fn reset_clock(&mut self) {
+        self.last = Instant::now();
+        self.reset_rates();
         self.budget = 0.;
         self.devices.clear();
-        self.previous.copy_from_slice(&self.machine.bus.ppu.frame);
-        if let Some(c) = &self.machine.bus.ppu.color {
-            self.previous_color.copy_from_slice(&c.frame);
-        }
-        self.last_frame = u64::MAX;
+        self.video.invalidate();
+        self.pacer.idle();
         self.skip_break = true;
     }
     fn reset(&mut self) {
@@ -365,6 +372,14 @@ impl App {
             }
         }
         let typing = ctx.wants_keyboard_input();
+        if !typing && !self.full && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Comma))
+        {
+            self.page = if self.page == Page::Settings {
+                Page::Player
+            } else {
+                Page::Settings
+            };
+        }
         if !typing && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::O)) {
             self.choose()
         }
@@ -411,6 +426,30 @@ impl App {
             machine.bus.keys = keys;
         } else {
             self.machine.bus.set_keys(mask);
+        }
+    }
+    fn update_rates(&mut self, now: Instant) {
+        if !self.running() {
+            self.reset_rates();
+            return;
+        }
+        let Some(start) = self.measure else {
+            // The first redraw after a pause starts the interval. Only count
+            // complete redraw periods so this reading doesn't gain a frame.
+            self.reset_rates();
+            self.measure = Some(now);
+            return;
+        };
+        self.view_frames += 1;
+        let s = now.duration_since(start).as_secs_f64();
+        if s >= 1. {
+            self.view_fps = self.view_frames as f64 / s;
+            self.view_frames = 0;
+            self.fps = self.frame_count as f64 / s;
+            self.core_ms = self.work * 1000. / self.frame_count.max(1) as f64;
+            self.frame_count = 0;
+            self.work = 0.;
+            self.measure = Some(now);
         }
     }
     fn advance(&mut self, ctx: &Context) {
@@ -471,14 +510,7 @@ impl App {
             self.devices.rumble(false);
             self.devices.clear();
         }
-        let s = now.duration_since(self.measure).as_secs_f64();
-        if s >= 1. {
-            self.fps = self.frame_count as f64 / s;
-            self.core_ms = self.work * 1000. / self.frame_count.max(1) as f64;
-            self.frame_count = 0;
-            self.work = 0.;
-            self.measure = now;
-        }
+        self.update_rates(now);
         if self.save_time.elapsed().as_secs() >= 5 {
             self.save_time = now;
             if let Err(e) = self.persist() {
@@ -488,7 +520,23 @@ impl App {
     }
 }
 impl eframe::App for App {
+    // Let the renderer clear to the actual background once. This avoids
+    // drawing a second window-sized quad over the clear on Retina displays.
+    fn clear_color(&self, _: &Visuals) -> [f32; 4] {
+        let bg = if self.full {
+            Color32::BLACK
+        } else {
+            THEMES[self.cfg.style].bg
+        };
+        bg.to_normalized_gamma_f32()
+    }
+
     fn raw_input_hook(&mut self, _: &Context, raw: &mut RawInput) {
+        if self.running() {
+            self.pacer.begin(self.cfg.max_fps);
+        } else {
+            self.pacer.idle();
+        }
         if let Some(c) = &self.capture {
             c.inject(raw)
         }
@@ -497,20 +545,19 @@ impl eframe::App for App {
         self.input(ctx);
         self.advance(ctx);
         CentralPanel::default()
-            .frame(Frame::NONE.fill(BG))
+            .frame(Frame::NONE)
             .show(ctx, |ui| self.interface(ui));
         if let Some(mut cap) = self.capture.take() {
             cap.step(ctx, self);
             self.capture = Some(cap)
         }
-        // Pace UI polling independently of the emulated oscillator. Repaint
-        // earlier on pointer events, device input or display animations.
-        let delay = if self.running() || self.capture.is_some() {
-            9
+        self.apply_preferences(ctx);
+        if self.running() {
+            self.pacer.schedule(ctx);
         } else {
-            32
-        };
-        ctx.request_repaint_after(Duration::from_millis(delay))
+            // Menus and paused screens repaint on interaction.
+            ctx.request_repaint_after(Duration::from_millis(48));
+        }
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         if let Err(e) = self.persist() {
@@ -522,15 +569,20 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     let mut path = args.next().map(PathBuf::from);
-    let capture = if path.as_deref() == Some(std::path::Path::new("--smoke")) {
+    let settings_check = path.as_deref() == Some(std::path::Path::new("--smoke-settings"));
+    let capture = if settings_check || path.as_deref() == Some(std::path::Path::new("--smoke")) {
         path = None;
         Some(capture::Run::new(
             args.next().expect("Output directory").into(),
+            settings_check,
         ))
     } else {
         None
     };
     let options = eframe::NativeOptions {
+        // Presentation is paced by the user limit. A compositor may still
+        // synchronize swaps to its own display refresh.
+        vsync: false,
         viewport: ViewportBuilder::default()
             .with_inner_size([1160., 820.])
             .with_min_inner_size([920., 650.])

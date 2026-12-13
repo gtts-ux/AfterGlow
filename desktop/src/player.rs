@@ -12,10 +12,10 @@ fn key_label(s: &str) -> &str {
 
 impl App {
     pub fn interface(&mut self, ui: &mut Ui) {
+        let colors = theme(ui);
         let w = ui.max_rect().width();
         let h = ui.max_rect().height();
         if self.full {
-            fill(ui, ui.max_rect(), 0, Color32::BLACK);
             self.screen(ui, ui.max_rect());
             if ui.input(|i| i.pointer.hover_pos().is_some_and(|p| p.y < 65.))
                 && button(ui, rect(w - 158., 16., 140., 38.), "Exit fullscreen", false).clicked()
@@ -33,26 +33,26 @@ impl App {
                     };
                     let sw = w - sidebar;
                     let top = 68.;
-                    fill(ui, rect(sw, top, sidebar, h - top), 0, PANEL);
-                    fill(ui, rect(sw, top, 1., h - top), 0, LINE);
+                    fill(ui, rect(sw, top, sidebar, h - top), 0, colors.panel);
+                    fill(ui, rect(sw, top, 1., h - top), 0, colors.line);
                     let active = self.running();
                     ui.painter().circle_filled(
                         pos2(32., 101.),
                         4.,
-                        if active { ACCENT } else { rgb(0xffbf72) },
+                        if active {
+                            colors.accent
+                        } else {
+                            colors.warning
+                        },
                     );
                     label_fit(
                         ui,
-                        rect(46., 82., sw - 286., 38.),
+                        rect(46., 82., sw - 356., 38.),
                         &self.game.title,
                         19.,
-                        TEXT,
+                        colors.text,
                     );
-                    let stat = if active
-                        && self.fps == 0.
-                        && self.measure.elapsed().as_secs() < 1
-                        && self.core_ms == 0.
-                    {
+                    let stat = if active && self.view_fps == 0. {
                         "— FPS".into()
                     } else if active {
                         format!("{:.2} FPS", self.fps)
@@ -61,41 +61,70 @@ impl App {
                     };
                     mono(
                         ui,
-                        sw - 218.,
+                        sw - 292.,
                         101.,
                         stat,
                         13.,
-                        if active { ACCENT } else { rgb(0xffbf72) },
+                        if active {
+                            colors.accent
+                        } else {
+                            colors.warning
+                        },
                     );
                     mono(
                         ui,
-                        sw - 114.,
+                        sw - 89.,
                         101.,
                         format!("{:.2} ms", self.core_ms),
                         13.,
-                        MUTED,
+                        colors.muted,
                     );
-                    let stage = rect(22., 132., sw - 44., h - 242.);
-                    let mut mesh = Mesh::default();
-                    for (pos, color) in [
-                        (stage.left_top(), rgb(0x161b1c)),
-                        (stage.right_top(), rgb(0x161b1c)),
-                        (stage.left_bottom(), BG),
-                        (stage.right_bottom(), BG),
-                    ] {
-                        mesh.colored_vertex(pos, color)
+                    if active {
+                        let view = if self.view_fps > 0. {
+                            format!("{:.0} UI FPS", self.view_fps)
+                        } else {
+                            "— UI FPS".into()
+                        };
+                        mono(ui, sw - 185., 101., view, 13., colors.muted);
                     }
-                    mesh.add_triangle(0, 1, 2);
-                    mesh.add_triangle(1, 2, 3);
+                    ui.interact(
+                        rect(sw - 302., 86., 288., 30.),
+                        Id::new("performance"),
+                        Sense::hover(),
+                    )
+                    .on_hover_text(format!(
+                        "Game frames per second · Interface redraws per second (limit {}) · CPU time per game frame",
+                        self.cfg.max_fps
+                    ));
+                    let stage = rect(22., 132., sw - 44., h - 242.);
+                    let display = self.display_rect(stage);
+                    // Only shade the margin that remains visible around the LCD.
+                    let mut mesh = Mesh::default();
+                    for area in [stage, display] {
+                        for p in [
+                            area.left_top(),
+                            area.right_top(),
+                            area.right_bottom(),
+                            area.left_bottom(),
+                        ] {
+                            let t = (p.y - stage.top()) / stage.height();
+                            mesh.colored_vertex(p, colors.stage.lerp_to_gamma(colors.bg, t));
+                        }
+                    }
+                    for i in 0..4 {
+                        let j = (i + 1) % 4;
+                        mesh.add_triangle(i, j, i + 4);
+                        mesh.add_triangle(i + 4, j, j + 4);
+                    }
                     ui.painter().add(mesh);
-                    let covered = self.display_rect(stage).expand(6.);
+                    let covered = display.expand(6.);
                     for i in 0..(stage.width() / 18.) as usize {
                         for j in 0..(stage.height() / 18.) as usize {
                             let dot = stage.min + vec2(9. + i as f32 * 18., 9. + j as f32 * 18.);
                             if covered.contains(dot) {
                                 continue;
                             }
-                            ui.painter().circle_filled(dot, 0.8, rgb(0x292d30));
+                            ui.painter().circle_filled(dot, 0.8, colors.dot);
                         }
                     }
                     self.screen(ui, stage);
@@ -103,14 +132,14 @@ impl App {
                     if self.page == Page::Player {
                         self.display_panel(ui, sw + 28., h)
                     } else if self.gba.is_some() {
-                        text(ui, sw + 28., 105., "Debugger", 20., TEXT);
+                        text(ui, sw + 28., 105., "Debugger", 20., colors.text);
                         text(
                             ui,
                             sw + 28.,
                             143.,
                             "Available for Game Boy games only.",
                             14.,
-                            MUTED,
+                            colors.muted,
                         );
                     } else {
                         self.inspector(ui, rect(sw + 18., 85., sidebar - 36., h - 99.))
@@ -118,6 +147,7 @@ impl App {
                 }
                 Page::Library => self.library(ui, w, h),
                 Page::Controls => self.controls(ui, w, h),
+                Page::Settings => self.settings(ui, w, h),
             }
         }
         if let Some((msg, time)) = &self.status {
@@ -131,14 +161,14 @@ impl App {
                 let painter = ui
                     .ctx()
                     .layer_painter(LayerId::new(Order::Tooltip, Id::new("notice")));
-                painter.rect_filled(r, 10, INK);
-                painter.rect_stroke(r, 10, Stroke::new(1_f32, ACCENT), StrokeKind::Inside);
+                painter.rect_filled(r, 10, colors.ink);
+                painter.rect_stroke(r, 10, Stroke::new(1_f32, colors.accent), StrokeKind::Inside);
                 painter.with_clip_rect(r.shrink(5.)).text(
                     r.center(),
                     Align2::CENTER_CENTER,
                     msg,
                     FontId::proportional(14.),
-                    ACCENT,
+                    colors.accent,
                 );
             } else {
                 self.status = None
@@ -146,22 +176,26 @@ impl App {
         }
         if ui.input(|i| !i.raw.hovered_files.is_empty()) {
             let r = ui.max_rect().shrink(14.);
-            fill(ui, r, 18, Color32::from_black_alpha(230));
-            outline(ui, r, 18, ACCENT);
-            center(ui, r, "Drop a Game Boy ROM to play", 28., ACCENT);
+            fill(ui, r, 18, colors.bg.gamma_multiply(0.96));
+            outline(ui, r, 18, colors.accent);
+            center(ui, r, "Drop a Game Boy ROM to play", 28., colors.accent);
         }
     }
     fn header(&mut self, ui: &Ui, w: f32) {
-        fill(ui, rect(0., 0., w, 68.), 0, PANEL);
-        mark(ui, 26., 23.);
-        text(ui, 67., 34., "Afterglow", 22., TEXT);
-        let mut x = w / 2. - 225.;
+        let colors = theme(ui);
+        fill(ui, rect(0., 0., w, 68.), 0, colors.panel);
+        mark(ui, 26., 23., settings::COLORS[self.cfg.icon_color].1);
+        text(ui, 67., 34., "Afterglow", 22., colors.text);
+        let compact = w < 995.;
+        let mut x = w / 2. - if compact { 249. } else { 277. };
         for (page, id, title, width) in [
             (Page::Player, "screen", "Player", 96.),
             (Page::Library, "library", "Library", 98.),
             (Page::Debugger, "code", "Debugger", 122.),
             (Page::Controls, "keys", "Controls", 111.),
+            (Page::Settings, "settings", "Settings", 108.),
         ] {
+            let width = if compact { width - 11. } else { width };
             let r = rect(x, 15., width, 38.);
             let a = hit(ui, r);
             if a.clicked() && self.page != page {
@@ -176,24 +210,37 @@ impl App {
                 ui,
                 r,
                 9,
-                Color32::from_white_alpha(if a.hovered() { 9 } else { (t * 6.) as u8 }),
+                if a.hovered() {
+                    colors.box_fill
+                } else {
+                    colors.selection.gamma_multiply(t)
+                },
             );
             let c = if on {
-                ACCENT
+                colors.accent
             } else if a.hovered() {
-                TEXT
+                colors.text
             } else {
-                MUTED
+                colors.muted
             };
-            glyph(ui, pos2(x + 20., 34.), id, c);
-            text(ui, x + 39., 34., title, 14., c);
+            glyph(ui, pos2(x + if compact { 14. } else { 20. }, 34.), id, c);
+            text(ui, x + if compact { 30. } else { 39. }, 34., title, 14., c);
             x += width + 5.;
         }
         let r = rect(w - 159., 15., 133., 38.);
         let a = hit(ui, r).on_hover_text("Open cartridge  ·  ⌘ / Ctrl O");
-        fill(ui, r, 9, if a.hovered() { rgb(0xd0ffa4) } else { ACCENT });
-        glyph(ui, pos2(r.left() + 22., 34.), "plus", INK);
-        text(ui, r.left() + 40., 34., "Open ROM", 15., INK);
+        fill(
+            ui,
+            r,
+            9,
+            if a.hovered() {
+                colors.accent.lerp_to_gamma(colors.text, 0.12)
+            } else {
+                colors.accent
+            },
+        );
+        glyph(ui, pos2(r.left() + 22., 34.), "plus", colors.ink);
+        text(ui, r.left() + 40., 34., "Open ROM", 15., colors.ink);
         if a.clicked() {
             self.choose()
         }
@@ -212,29 +259,30 @@ impl App {
     }
     fn screen(&mut self, ui: &Ui, stage: Rect) {
         let r = self.display_rect(stage);
-        if self.gba.is_some() {
-            self.gba_texture(ui.ctx());
-        } else {
-            self.game_boy_texture(ui, r.width() / 160.);
-        }
+        let native = self.screen_size();
+        let scale = r.width() / native.x;
+        let texture = self.game_texture(ui.ctx(), scale);
+        let uv = video::sample_rect(native, scale * ui.ctx().pixels_per_point(), self.cfg.pxs);
         if !self.full {
-            for i in (0..10).rev() {
-                fill(
+            // The screen is opaque. Draw only the visible border and its
+            // fading shadow, instead of blending stacked fills underneath.
+            for (i, alpha) in [12, 23, 34, 45, 55, 64, 73].into_iter().enumerate() {
+                outline(
                     ui,
-                    r.expand(i as f32 + 6.),
+                    r.expand(15. - i as f32),
                     9,
-                    Color32::from_black_alpha(12),
-                )
+                    Color32::from_black_alpha(alpha),
+                );
             }
-            fill(ui, r.expand(8.), 9, rgb(0x090b0d));
+            ui.painter().rect_stroke(
+                r.expand(8.),
+                9,
+                Stroke::new(9.0_f32, rgb(0x090b0d)),
+                StrokeKind::Inside,
+            );
             outline(ui, r.expand(9.), 10, rgb(0x333a3c));
         }
-        ui.painter().image(
-            self.texture.as_ref().unwrap().id(),
-            r,
-            rect(0., 0., 1., 1.),
-            Color32::WHITE,
-        );
+        ui.painter().image(texture, r, uv, Color32::WHITE);
         if ui
             .interact(r, Id::new("screen"), Sense::click())
             .double_clicked()
@@ -242,94 +290,13 @@ impl App {
             self.fullscreen(ui.ctx())
         }
     }
-    fn game_boy_texture(&mut self, ui: &Ui, scale: f32) {
-        let p = &self.machine.bus.ppu;
-        let palette = PALETTES[self.cfg.palette].1.map(rgb);
-        let key = (
-            p.frames,
-            self.cfg.palette,
-            self.cfg.grid && scale >= 2.,
-            self.cfg.lcd,
-            p.read(0xff40) & 0x80,
-        );
-        let id = Id::new("texture state");
-        let prior = ui.data(|d| d.get_temp::<(u64, usize, bool, bool, u8)>(id));
-        // The LCD can present the same image indefinitely. Skip conversion
-        // and texture uploads for repeat frames with unchanged display settings.
-        let same_display =
-            prior.is_some_and(|old| (old.1, old.2, old.3, old.4) == (key.1, key.2, key.3, key.4));
-        if self.last_frame != u64::MAX
-            && self.last_frame != p.frames
-            && same_display
-            && !self.cfg.lcd
-            && match &p.color {
-                Some(c) => self.previous_color == c.frame,
-                None => self.previous == p.frame,
-            }
-        {
-            self.last_frame = p.frames;
-            ui.data_mut(|d| d.insert_temp(id, key));
-        } else if self.texture.is_none() || self.last_frame != p.frames || prior != Some(key) {
-            let k = if self.cfg.grid && scale >= 2. { 4 } else { 1 };
-            let mut image = ColorImage::new([160 * k, 144 * k], Color32::BLACK);
-            for (i, &shade) in p.frame.iter().enumerate() {
-                // Color games bring their own palettes; the theme is for DMG.
-                let mut color = match &p.color {
-                    Some(c) => rgb555(c.frame[i]),
-                    None => palette[shade as usize],
-                };
-                if self.cfg.lcd {
-                    let old = match &p.color {
-                        Some(_) => rgb555(self.previous_color[i]),
-                        None => palette[self.previous[i] as usize],
-                    };
-                    let mix = |a: u8, b: u8| ((a as u16 * 4 + b as u16) / 5) as u8;
-                    color = Color32::from_rgb(
-                        mix(color.r(), old.r()),
-                        mix(color.g(), old.g()),
-                        mix(color.b(), old.b()),
-                    );
-                    if i / 160 % 2 != 0 {
-                        color = color.gamma_multiply(0.94)
-                    }
-                }
-                if k == 1 {
-                    image.pixels[i] = color
-                } else {
-                    let dim = Color32::from_rgb(
-                        (color.r() as f32 * 0.80) as u8,
-                        (color.g() as f32 * 0.8) as u8,
-                        (color.b() as f32 * 0.8) as u8,
-                    );
-                    for j in 0..k {
-                        let start = (i / 160 * k + j) * 160 * k + (i % 160) * k;
-                        image.pixels[start..start + 4].copy_from_slice(&if j == 3 {
-                            [dim; 4]
-                        } else {
-                            [color, color, color, dim]
-                        });
-                    }
-                }
-            }
-            if let Some(t) = &mut self.texture {
-                t.set(image, TextureOptions::NEAREST)
-            } else {
-                self.texture = Some(ui.ctx().load_texture("LCD", image, TextureOptions::NEAREST))
-            }
-            self.previous.copy_from_slice(&p.frame);
-            if let Some(c) = &p.color {
-                self.previous_color.copy_from_slice(&c.frame);
-            }
-            self.last_frame = p.frames;
-            ui.data_mut(|d| d.insert_temp(id, key));
-        }
-    }
     fn transport(&mut self, ui: &Ui, w: f32, y: f32) {
+        let colors = theme(ui);
         let wide = w >= 604.;
         let width = if wide { 546. } else { 440. };
         let x = (w - width) / 2.;
-        fill(ui, rect(x, y - 30., width, 60.), 15, BOX);
-        outline(ui, rect(x, y - 30., width, 60.), 15, LINE);
+        fill(ui, rect(x, y - 30., width, 60.), 15, colors.box_fill);
+        outline(ui, rect(x, y - 30., width, 60.), 15, colors.line);
         let box_at = |dx| rect(x + dx, y - 21., 42., 42.);
         if tool(ui, box_at(9.), "reset", "Reset cartridge", false) {
             self.reset()
@@ -352,7 +319,7 @@ impl App {
         ) {
             self.fast = !self.fast
         }
-        fill(ui, rect(x + 151., y - 12., 1., 24.), 0, LINE);
+        fill(ui, rect(x + 151., y - 12., 1., 24.), 0, colors.line);
         if tool(ui, box_at(163.), "save", "Save state  ·  F5", false) {
             self.state(false)
         }
@@ -370,7 +337,7 @@ impl App {
         {
             self.cfg.slot = self.cfg.slot % 9 + 1
         }
-        fill(ui, rect(x + 327., y - 12., 1., 24.), 0, LINE);
+        fill(ui, rect(x + 327., y - 12., 1., 24.), 0, colors.line);
         if tool(
             ui,
             box_at(335.),
@@ -399,18 +366,24 @@ impl App {
             }
             response.on_hover_text(format!("Volume  ·  {:.0}%", self.cfg.volume * 100.));
             let amount = if self.cfg.muted { 0. } else { self.cfg.volume };
-            fill(ui, rect(track.left(), y - 2., 95., 4.), 2, rgb(0x51555a));
-            fill(ui, rect(track.left(), y - 2., 95. * amount, 4.), 2, ACCENT);
+            fill(ui, rect(track.left(), y - 2., 95., 4.), 2, colors.muted);
+            fill(
+                ui,
+                rect(track.left(), y - 2., 95. * amount, 4.),
+                2,
+                colors.accent,
+            );
             ui.painter()
-                .circle_filled(pos2(track.left() + 95. * amount, y), 5., TEXT);
+                .circle_filled(pos2(track.left() + 95. * amount, y), 5., colors.text);
         }
         if tool(ui, box_at(width - 52.), "full", "Fullscreen  ·  F11", false) {
             self.fullscreen(ui.ctx())
         }
     }
     fn display_panel(&mut self, ui: &Ui, x: f32, h: f32) {
+        let colors = theme(ui);
         let dy = ((h - 650.) / 170.).clamp(0., 1.);
-        text(ui, x, 105., "Display", 20., TEXT);
+        text(ui, x, 105., "Display", 20., colors.text);
         let model = if self.gba.is_some() {
             "GBA"
         } else if self.machine.bus.is_color() {
@@ -418,9 +391,9 @@ impl App {
         } else {
             "DMG-01"
         };
-        mono(ui, x + 176., 106., model, 13., MUTED);
+        mono(ui, x + 176., 106., model, 13., colors.muted);
         let y = 143. + dy * 6.;
-        text(ui, x, y, "Color palette", 14., MUTED);
+        text(ui, x, y, "Color palette", 14., colors.muted);
         let step = 49. + dy * 9.;
         for (i, (name, shades)) in PALETTES.iter().enumerate() {
             let tx = x + (i % 2) as f32 * 126.;
@@ -436,15 +409,15 @@ impl App {
                 r,
                 8,
                 if on {
-                    rgb(0x26312a)
+                    colors.selection
                 } else if a.hovered() {
-                    LINE
+                    colors.line
                 } else {
-                    BOX
+                    colors.box_fill
                 },
             );
             if on {
-                outline(ui, r, 8, ACCENT)
+                outline(ui, r, 8, colors.accent)
             }
             for (j, &color) in shades.iter().enumerate() {
                 fill(
@@ -459,11 +432,11 @@ impl App {
                 rect(tx, ty + 18. + dy * 4., 118., 21. + dy * 3.),
                 name,
                 13.,
-                if on { ACCENT } else { TEXT },
+                if on { colors.accent } else { colors.text },
             );
         }
         let sy = y + 3. * step + 36. + 8. * dy;
-        text(ui, x, sy, "Scale", 14., MUTED);
+        text(ui, x, sy, "Scale", 14., colors.muted);
         for (i, v) in [0, 1, 2, 3, 4].into_iter().enumerate() {
             let label = if v == 0 {
                 "Fit".into()
@@ -491,7 +464,7 @@ impl App {
         );
         let speed_y = sy + 163. + 24. * dy;
         line(ui, x, speed_y - 28., 244.);
-        text(ui, x, speed_y, "Emulation speed", 15., TEXT);
+        text(ui, x, speed_y, "Emulation speed", 15., colors.text);
         for (i, v) in [0.5, 1., 2., 3., 4.].into_iter().enumerate() {
             if button(
                 ui,
@@ -507,9 +480,9 @@ impl App {
         }
         if h >= 775. {
             line(ui, x, speed_y + 78., 244.);
-            text(ui, x, speed_y + 106., "Cartridge", 15., TEXT);
+            text(ui, x, speed_y + 106., "Cartridge", 15., colors.text);
             let meta = format!("{}  ·  {} KiB", self.game.mapper, self.game.size);
-            mono(ui, x, speed_y + 132., meta, 13., MUTED);
+            mono(ui, x, speed_y + 132., meta, 13., colors.muted);
         }
         let bottom = h - 46.;
         if self.game.path.is_none() {
@@ -519,7 +492,7 @@ impl App {
                 bottom - 10.,
                 "Catch the stars with your boat.",
                 14.,
-                TEXT,
+                colors.text,
             );
             text(
                 ui,
@@ -532,7 +505,7 @@ impl App {
                     key_label(&self.cfg.keys[0])
                 ),
                 13.,
-                MUTED,
+                colors.muted,
             );
         } else {
             text(
@@ -545,7 +518,7 @@ impl App {
                     "Save states available"
                 },
                 14.,
-                TEXT,
+                colors.text,
             );
             mono(
                 ui,
@@ -553,24 +526,25 @@ impl App {
                 bottom + 14.,
                 format!("CRC32   {:08X}", self.game.crc),
                 13.,
-                MUTED,
+                colors.muted,
             );
         }
     }
     fn library(&mut self, ui: &mut Ui, w: f32, h: f32) {
+        let colors = theme(ui);
         let x = (w * 0.08).round();
         let right = w - x;
-        text(ui, x, 129., "ROM library", 30., TEXT);
+        text(ui, x, 129., "ROM library", 30., colors.text);
         text(
             ui,
             x,
             166.,
             "Drop a cartridge here or open a local file.",
             15.,
-            MUTED,
+            colors.muted,
         );
         let search = rect(x, 205., right - x - 340., 40.);
-        fill(ui, search, 9, BOX);
+        fill(ui, search, 9, colors.box_fill);
         let response = ui.put(
             search,
             TextEdit::singleline(&mut self.search)
@@ -583,7 +557,11 @@ impl App {
             ui,
             search,
             9,
-            if response.has_focus() { ACCENT } else { LINE },
+            if response.has_focus() {
+                colors.accent
+            } else {
+                colors.line
+            },
         );
         for (i, title) in ["All", "Favorites", "Battery"].iter().enumerate() {
             if button(
@@ -622,8 +600,8 @@ impl App {
                         if !ui.is_rect_visible(r) {
                             continue;
                         }
-                        fill(ui, r, 12, PANEL);
-                        outline(ui, r, 12, LINE);
+                        fill(ui, r, 12, colors.panel);
+                        outline(ui, r, 12, colors.line);
                         let y = r.center().y;
                         let a = hit(ui, rect(x + 8., y - 23., 44., 46.))
                             .on_hover_text("Toggle favorite");
@@ -632,9 +610,9 @@ impl App {
                             a.rect.center(),
                             "star",
                             if g.favorite || a.hovered() {
-                                ACCENT
+                                colors.accent
                             } else {
-                                MUTED
+                                colors.muted
                             },
                         );
                         if a.clicked() {
@@ -646,7 +624,7 @@ impl App {
                             rect(x + 64., y - 27., r.width() - 340., 28.),
                             &g.title,
                             19.,
-                            TEXT,
+                            colors.text,
                         );
                         mono(
                             ui,
@@ -654,7 +632,7 @@ impl App {
                             y + 15.,
                             format!("{}  ·  {} KiB  ·  {:08X}", g.mapper, g.size, g.crc),
                             13.,
-                            MUTED,
+                            colors.muted,
                         );
                         if g.path.is_some()
                             && button(
@@ -684,7 +662,14 @@ impl App {
                         }
                     }
                     if count == 0 {
-                        text(ui, x + 5., 315., "No matching cartridges", 16., MUTED)
+                        text(
+                            ui,
+                            x + 5.,
+                            315.,
+                            "No matching cartridges",
+                            16.,
+                            colors.muted,
+                        )
                     }
                 });
             },
@@ -707,16 +692,17 @@ impl App {
         }
     }
     fn controls(&mut self, ui: &Ui, w: f32, h: f32) {
+        let colors = theme(ui);
         let x = (w - 770.) / 2.;
         let step = ((h - 262.) / 8.).min(58.);
-        text(ui, x, 123., "Controls", 29., TEXT);
+        text(ui, x, 123., "Controls", 29., colors.text);
         text(
             ui,
             x,
             159.,
             "Select a binding, then press a key or controller button. Escape cancels.",
             15.,
-            MUTED,
+            colors.muted,
         );
         if button(
             ui,
@@ -731,8 +717,8 @@ impl App {
             self.binding = None;
             self.save_config();
         }
-        text(ui, x, 209., "Game Boy", 15., MUTED);
-        text(ui, x + 180., 209., "Keyboard", 15., MUTED);
+        text(ui, x, 209., "Game Boy", 15., colors.muted);
+        text(ui, x + 180., 209., "Keyboard", 15., colors.muted);
         label_fit(
             ui,
             rect(x + 458., 190., 310., 38.),
@@ -741,7 +727,7 @@ impl App {
                 .controller_name()
                 .unwrap_or_else(|| "Controller  ·  Disconnected".into()),
             15.,
-            MUTED,
+            colors.muted,
         );
         for (i, name) in ACTIONS.iter().enumerate() {
             let y = 226. + step * i as f32;
@@ -753,7 +739,7 @@ impl App {
                 y + step / 2.,
                 name,
                 16.,
-                if active { ACCENT } else { TEXT },
+                if active { colors.accent } else { colors.text },
             );
             for (pad, px, s) in [
                 (false, x + 180., key_label(&self.cfg.keys[i])),
@@ -772,7 +758,7 @@ impl App {
                 }
             }
         }
-        mono(ui,x,h-26.,"Space  Pause     Tab  4×     F5  Save     F8  Restore     F10  Step     F11  Fullscreen",13.,MUTED);
+        mono(ui,x,h-26.,"Space  Pause     Tab  4×     F5  Save     F8  Restore     F10  Step     F11  Fullscreen",13.,colors.muted);
     }
 }
 

@@ -26,12 +26,15 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "afterglow"
-version = "0.3.0"
+version = "0.4.3"
 dependencies = [
  "afterglow-core",
  "afterglow-gba",
  "directories",
  "eframe",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "png 0.17.16",
  "rfd",
  "sdl2",
@@ -41,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "afterglow-core"
-version = "0.3.0"
+version = "0.4.3"
 dependencies = [
  "bincode",
  "crc32fast",
@@ -51,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "afterglow-gba"
-version = "0.3.0"
+version = "0.4.3"
 dependencies = [
  "bincode",
  "crc32fast",
@@ -3051,7 +3054,7 @@ dependencies = [
 
 [[package]]
 name = "verify"
-version = "0.3.0"
+version = "0.4.3"
 dependencies = [
  "afterglow-core",
  "png 0.17.16",
