@@ -1,4 +1,4 @@
-# Afterglow 0.5.0 · Settings and PXS
+# Afterglow 0.6.0 · Settings and PXS
 
 **13 December 2026**
 
@@ -95,3 +95,9 @@ All 97 Rust tests passed. Formatting and strict Clippy checks passed. The native
 The [diagnostic run](results/0.4.0-roms.tsv) passed **132 of 138** checks. Rebuilding the local v0.3.0 tag and running the same tests produced byte-for-byte identical output. All six failures are in the sprite memory corruption suite, including its combined test. Those cartridges set the Color flag, so the current emulator selects Color mode, where it skips the original Game Boy corruption behavior. The [older report](REPORT.md) records the earlier monochrome-only run. These figures describe individual diagnostics and cannot predict commercial game compatibility.
 
 See the [verification log](results/0.4.0.txt) for timings, hashes and signing checks. This build was tested on Intel macOS only. The bundle is ad hoc signed locally and has no Apple notarization. Game Boy Advance support remains experimental. See the [build guide](../README.md) for reproduction steps and platform limitations.
+
+## Library shelf
+
+The library shows your games as disks in a row, with the chosen one large in the middle. Use ← and →, the arrows, the scroll wheel or a click to move along it; Page Up, Page Down, Home and End jump further. Click the large disk or press Space to turn it over and see the console, size, cartridge type, save support and ID, with Play, Favorite and Remove. Enter plays and F marks a favorite. Search and the All, Favorites, GB, GBC, GBA and Battery filters narrow the row.
+
+Cartridge files carry no icon. Each picture is captured by running the game silently from the start for about half a minute of game time, which takes a few seconds, and is kept in the `art` folder beside the library. It is usually the title screen, but some games give a menu or a logo. Delete a picture from that folder to have it made again.

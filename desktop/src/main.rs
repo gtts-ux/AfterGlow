@@ -1,13 +1,16 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod art;
 mod capture;
 mod debugger;
 mod devices;
+mod disk;
 mod gba;
 mod icon;
 mod pacing;
 mod player;
 mod pxs;
 mod settings;
+mod shelf;
 mod storage;
 mod style;
 mod timeline;
@@ -64,6 +67,7 @@ struct App {
     view_fps: f64,
     search: String,
     filter: usize,
+    shelf: shelf::Shelf,
     capture: Option<capture::Run>,
     skip_break: bool,
     timeline: timeline::Timeline,
@@ -134,6 +138,7 @@ impl App {
             view_fps: 0.,
             search: String::new(),
             filter: 0,
+            shelf: Default::default(),
             capture,
             skip_break: false,
             timeline: Default::default(),

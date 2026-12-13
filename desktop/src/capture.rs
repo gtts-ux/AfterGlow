@@ -33,6 +33,17 @@ impl Run {
         raw.dropped_files.clear();
         raw.hovered_files.clear();
         if self.settings_check {
+            // Resume the chosen disk on the library shelf.
+            if matches!(self.frame, 254 | 255) {
+                raw.events.push(Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed: self.frame == 254,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
+                return;
+            }
             // Hold R, then start the game and steer.
             if matches!(self.frame, 261 | 300 | 304 | 308 | 340 | 370) {
                 raw.events.push(Event::Key {
@@ -88,7 +99,6 @@ impl Run {
                 100..=102 => (100, 982., 122.), // Restore
                 108..=110 => (108, 350., 34.),
                 244..=246 => (244, 344., 34.), // Library in the compact viewport
-                254..=256 => (254, 764., 315.), // Resume
                 _ => {
                     raw.events.push(Event::PointerGone);
                     return;

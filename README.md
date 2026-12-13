@@ -2,7 +2,7 @@
 
 A native Rust emulator for the Game Boy, Game Boy Color and (early) Game Boy Advance. It opens directly into **Starfall**, an original 32 KiB game with source included. No ROM download or boot image is needed.
 
-[Download for Windows](https://github.com/gtts-ux/AfterGlow/releases/download/v0.5.0/Afterglow-Windows-x64.zip) · [Download for Intel Mac](https://github.com/gtts-ux/AfterGlow/releases/download/v0.5.0/Afterglow-macOS-Intel.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.5.0) · [Settings and PXS](docs/SETTINGS.md)
+[Download for Windows](https://github.com/gtts-ux/AfterGlow/releases/download/v0.6.0/Afterglow-Windows-x64.zip) · [Download for Intel Mac](https://github.com/gtts-ux/AfterGlow/releases/download/v0.6.0/Afterglow-macOS-Intel.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.6.0) · [Settings and PXS](docs/SETTINGS.md)
 
 ![Afterglow running Starfall](docs/screenshots/Player.png)
 
@@ -47,6 +47,7 @@ Select **Settings** or press **⌘,** on macOS. Changes save automatically. **Es
 * **Interface style** changes the app colors independently of the game palette. Choose Graphite, Midnight, Ember or Paper.
 * **Icon color** changes the header and the running Mac app’s Dock icon. The signed bundle keeps its original Finder icon.
 * **Maximum FPS** sets a redraw limit between 30 and 240. The default is 60. Higher limits can improve input responsiveness where supported. The game continues to produce about 59.73 frames per second at normal speed.
+* **Game shelf:** the library is a row of game disks. Turn one over for its details, then play or favorite it.
 * **Rewind and run-ahead:** hold R to go back in time, and optionally compute a frame or two ahead so the game reacts sooner.
 * **Pixel Expansion System (PXS)** uses neighboring colors to expand the displayed picture. Choose Off, 2× or 4×. Try the Detail edge style for fine textures or Clean for rounded outlines. Hold down the dog preview to compare the original 16 × 16 image. The [display guide and measurements](docs/SETTINGS.md) explain how the expansion works.
 
@@ -79,7 +80,7 @@ cargo run --release --locked -p afterglow
 cargo run --release --locked -p afterglow -- homebrew/Starfall.gb
 ```
 
-The executable is `target/release/afterglow` or `target\release\afterglow.exe` with the default Cargo target directory. Only the Intel Mac build was tested for 0.5.0. The repository includes a Windows CI workflow. To build a macOS application for your host architecture, run the following in a fresh destination.
+The executable is `target/release/afterglow` or `target\release\afterglow.exe` with the default Cargo target directory. Only the Intel Mac build was tested for 0.6.0. The repository includes a Windows CI workflow. To build a macOS application for your host architecture, run the following in a fresh destination.
 
 ```sh
 scripts/package-macos.sh dist/Afterglow.app
