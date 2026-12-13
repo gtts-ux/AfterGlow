@@ -13,92 +13,306 @@ pub(crate) fn expand_crisp(source: &ColorImage, factor: usize) -> ColorImage {
     expand_with::<true>(source, factor)
 }
 
-/// Keep strong edges solid: an inserted sample blends two similar colors but
-/// otherwise copies one of its neighbors, so no in-between ring appears.
-pub(crate) fn expand_clean(source: &ColorImage, factor: usize) -> ColorImage {
+/// Keep strong edges solid and draw slopes: each inserted sample copies a
+/// neighbor where the MMPX rules find an edge, and only soft shading blends.
+/// `shades` holds the palette index of every dot on a four-shade screen, so
+/// close palette colors still count as different.
+pub(crate) fn expand_clean(
+    source: &ColorImage,
+    shades: Option<&[u8]>,
+    factor: usize,
+) -> ColorImage {
     match factor {
-        2 => double_clean(source),
-        4 => double_clean(&double_clean(source)),
+        2 => double_clean(source, shades).0,
+        4 => {
+            let (twice, shades) = double_clean(source, shades);
+            double_clean(&twice, shades.as_deref()).0
+        }
         _ => source.clone(),
     }
 }
 
 /// The Settings choices, in button order.
-pub(crate) fn expand_style(source: &ColorImage, factor: usize, style: usize) -> ColorImage {
+pub(crate) fn expand_style(
+    source: &ColorImage,
+    shades: Option<&[u8]>,
+    factor: usize,
+    style: usize,
+) -> ColorImage {
     match style {
         1 => expand_crisp(source, factor),
-        2 => expand_clean(source, factor),
+        2 => expand_clean(source, shades, factor),
         _ => expand(source, factor),
     }
 }
 
-/// Each source dot becomes a 2 × 2 cell. A quarter of the cell changes color
-/// only when the pixels around it show a diagonal edge cutting that corner,
-/// on all four sides alike, so round shapes stay even. Lone dots, thin lines
-/// and checkered shading have no such edge and stay whole. Soft shading is
-/// blended toward the next dot, as in the other styles.
-fn double_clean(source: &ColorImage) -> ColorImage {
+/// One MMPX magnification pass (McGuire and Gagiu, 2021). The rules follow
+/// their MIT reference code; see THIRD_PARTY.txt. Each dot becomes a 2 × 2
+/// cell whose quarters are the dot itself or one of its four neighbors.
+/// Returns the palette indices of the result when `shades` is given.
+fn double_clean(source: &ColorImage, shades: Option<&[u8]>) -> (ColorImage, Option<Vec<u8>>) {
     let [width, height] = source.size;
     let mut result = ColorImage::new([2 * width, 2 * height], Color32::TRANSPARENT);
-    let same = |a, b| contrast(a, b) <= SIMILAR;
-    let blends = |a, b| contrast(a, b) < EDGE;
-    for y in 0..height {
-        for x in 0..width {
-            let (right, below) = ((x + 1).min(width - 1), (y + 1).min(height - 1));
-            let dot = source[(x, y)];
-            let north = source[(x, y.saturating_sub(1))];
-            let west = source[(x.saturating_sub(1), y)];
-            let (east, south) = (source[(right, y)], source[(x, below)]);
-            let southeast = source[(right, below)];
-            // Two sides meeting at a corner agree, stand out from the dot and
-            // do not carry on around it.
-            let cuts = |a, b, beyond_a, beyond_b| {
-                same(a, b) && !blends(a, dot) && !same(a, beyond_a) && !same(b, beyond_b)
-            };
-            // In a corner of the picture, nothing lies beyond the two far
-            // sides to show whether a diagonal line starts there.
-            let (first, last) = ((x == 0, y == 0), (x + 1 == width, y + 1 == height));
-
-            let corner = if !(last.0 && last.1) && cuts(north, west, east, south) {
-                west
-            } else {
-                dot
-            };
-            let top = if blends(dot, east) {
-                halfway(dot, east)
-            } else if !(first.0 && last.1) && cuts(north, east, west, south) {
-                east
-            } else {
-                dot
-            };
-            let left = if blends(dot, south) {
-                halfway(dot, south)
-            } else if !(last.0 && first.1) && cuts(west, south, north, east) {
-                south
-            } else {
-                dot
-            };
-            let middle = if !(first.0 && first.1) && cuts(south, east, west, north) {
-                east
-            } else {
-                match (
-                    blends(dot, east),
-                    blends(dot, south),
-                    blends(dot, southeast),
-                ) {
-                    (true, true, true) => halfway(halfway(dot, southeast), halfway(east, south)),
-                    (true, false, _) => halfway(dot, east),
-                    (false, true, _) => halfway(dot, south),
-                    _ => dot,
-                }
-            };
-            result[(2 * x, 2 * y)] = corner;
-            result[(2 * x + 1, 2 * y)] = top;
-            result[(2 * x, 2 * y + 1)] = left;
-            result[(2 * x + 1, 2 * y + 1)] = middle;
+    let mut result_shades = shades.map(|_| vec![0; 4 * width * height]);
+    if width == 0 || height == 0 {
+        return (result, result_shades);
+    }
+    let pixels = &source.pixels[..];
+    let brightness = |c: Color32| u16::from(c.r()) + u16::from(c.g()) + u16::from(c.b());
+    // A shade keeps one brightness even where the screen effects dim it.
+    let mut shade_luma = [0; 256];
+    if let Some(shades) = shades {
+        assert_eq!(shades.len(), pixels.len());
+        for (&shade, &color) in shades.iter().zip(pixels) {
+            let luma = &mut shade_luma[usize::from(shade)];
+            *luma = brightness(color).max(*luma);
         }
     }
-    result
+    let luma = |i: usize| match shades {
+        Some(shades) => shade_luma[usize::from(shades[i])],
+        None => brightness(pixels[i]),
+    };
+    let same = |a: usize, b: usize| match shades {
+        Some(shades) => shades[a] == shades[b],
+        None => contrast(pixels[a], pixels[b]) <= SIMILAR,
+    };
+    // An edge needs a different shade, or without them a clear step.
+    let edge = |a: usize, b: usize| match shades {
+        Some(shades) => shades[a] != shades[b],
+        None => contrast(pixels[a], pixels[b]) >= EDGE,
+    };
+    // Reads past the picture repeat its edge.
+    let at = |x: isize, y: isize| {
+        y.clamp(0, height as isize - 1) as usize * width + x.clamp(0, width as isize - 1) as usize
+    };
+
+    // Fill the output rows of the source rows starting at `first`.
+    let band = |first: usize, out: &mut [Color32], mut out_shades: Option<&mut [u8]>| {
+        let rows = out.len() / (4 * width);
+        for y in first as isize..(first + rows) as isize {
+            for x in 0..width as isize {
+                let e = at(x, y);
+                let (a, b, c) = (at(x - 1, y - 1), at(x, y - 1), at(x + 1, y - 1));
+                let (d, f) = (at(x - 1, y), at(x + 1, y));
+                let (g, h, i) = (at(x - 1, y + 1), at(x, y + 1), at(x + 1, y + 1));
+                // Top left, top right, bottom left, bottom right.
+                let mut quarters = [e; 4];
+                // Every rule copies one of the four side neighbors. Without an
+                // edge toward any of them, the cell cannot change shape.
+                if [b, d, f, h].iter().any(|&n| edge(e, n)) {
+                    let (p, s) = (at(x, y - 2), at(x, y + 2));
+                    let (q, r) = (at(x - 2, y), at(x + 2, y));
+                    let ne = |a, b| !same(a, b);
+                    let all = |a, others: &[usize]| others.iter().all(|&b| same(a, b));
+                    let any = |a, others: &[usize]| others.iter().any(|&b| same(a, b));
+                    let none = |a, others: &[usize]| !any(a, others);
+                    let [mut j, mut k, mut l, mut m] = quarters;
+                    let (bl, dl, el, fl, hl) = (luma(b), luma(d), luma(e), luma(f), luma(h));
+
+                    // 1:1 slopes and rounded corners, keeping right angles sharp.
+                    if same(d, b)
+                        && ne(d, h)
+                        && ne(d, f)
+                        && (el >= dl || same(e, a))
+                        && any(e, &[a, c, g])
+                        && (el < dl || ne(a, d) || ne(e, p) || ne(e, q))
+                    {
+                        j = d;
+                    }
+                    if same(b, f)
+                        && ne(b, d)
+                        && ne(b, h)
+                        && (el >= bl || same(e, c))
+                        && any(e, &[a, c, i])
+                        && (el < bl || ne(c, b) || ne(e, p) || ne(e, r))
+                    {
+                        k = b;
+                    }
+                    if same(h, d)
+                        && ne(h, f)
+                        && ne(h, b)
+                        && (el >= hl || same(e, g))
+                        && any(e, &[a, g, i])
+                        && (el < hl || ne(g, h) || ne(e, s) || ne(e, q))
+                    {
+                        l = h;
+                    }
+                    if same(f, h)
+                        && ne(f, b)
+                        && ne(f, d)
+                        && (el >= fl || same(e, i))
+                        && any(e, &[c, g, i])
+                        && (el < fl || ne(i, h) || ne(e, r) || ne(e, s))
+                    {
+                        m = f;
+                    }
+
+                    // Reconnect lines that cross.
+                    if ne(e, f) && all(e, &[c, i, d, q]) && all(f, &[b, h]) && ne(f, at(x + 3, y)) {
+                        k = f;
+                        m = f;
+                    }
+                    if ne(e, d) && all(e, &[a, g, f, r]) && all(d, &[b, h]) && ne(d, at(x - 3, y)) {
+                        j = d;
+                        l = d;
+                    }
+                    if ne(e, h) && all(e, &[g, i, b, p]) && all(h, &[d, f]) && ne(h, at(x, y + 3)) {
+                        l = h;
+                        m = h;
+                    }
+                    if ne(e, b) && all(e, &[a, c, h, s]) && all(b, &[d, f]) && ne(b, at(x, y - 3)) {
+                        j = b;
+                        k = b;
+                    }
+                    // Point the tips of bright triangles.
+                    if bl < el && all(e, &[g, h, i, s]) && none(e, &[a, d, c, f]) {
+                        j = b;
+                        k = b;
+                    }
+                    if hl < el && all(e, &[a, b, c, p]) && none(e, &[d, g, i, f]) {
+                        l = h;
+                        m = h;
+                    }
+                    if fl < el && all(e, &[a, d, g, q]) && none(e, &[b, c, i, h]) {
+                        k = f;
+                        m = f;
+                    }
+                    if dl < el && all(e, &[c, f, i, r]) && none(e, &[b, a, g, h]) {
+                        j = d;
+                        l = d;
+                    }
+
+                    // 2:1 and 1:2 slopes, extending the choices made above.
+                    if ne(h, b) {
+                        if ne(h, a) && ne(h, e) && ne(h, c) {
+                            if all(h, &[g, f, r]) && none(h, &[d, at(x + 2, y - 1)]) {
+                                l = m;
+                            }
+                            if all(h, &[i, d, q]) && none(h, &[f, at(x - 2, y - 1)]) {
+                                m = l;
+                            }
+                        }
+                        if ne(b, i) && ne(b, g) && ne(b, e) {
+                            if all(b, &[a, f, r]) && none(b, &[d, at(x + 2, y + 1)]) {
+                                j = k;
+                            }
+                            if all(b, &[c, d, q]) && none(b, &[f, at(x - 2, y + 1)]) {
+                                k = j;
+                            }
+                        }
+                    }
+                    if ne(f, d) {
+                        if ne(d, i) && ne(d, e) && ne(d, c) {
+                            if all(d, &[a, h, s]) && none(d, &[b, at(x + 1, y + 2)]) {
+                                j = l;
+                            }
+                            if all(d, &[g, b, p]) && none(d, &[h, at(x + 1, y - 2)]) {
+                                l = j;
+                            }
+                        }
+                        if ne(f, e) && ne(f, a) && ne(f, g) {
+                            if all(f, &[c, h, s]) && none(f, &[b, at(x - 1, y + 2)]) {
+                                k = m;
+                            }
+                            if all(f, &[i, b, p]) && none(f, &[h, at(x - 1, y - 2)]) {
+                                m = k;
+                            }
+                        }
+                    }
+                    quarters = [j, k, l, m];
+                    // In a corner of the picture, the repeated edge says nothing
+                    // about what lies beyond, so the dot stays whole toward inside.
+                    let (left, top) = (x == 0, y == 0);
+                    let (right, bottom) = (x == width as isize - 1, y == height as isize - 1);
+                    for (quarter, opposite) in
+                        [right && bottom, left && bottom, right && top, left && top]
+                            .into_iter()
+                            .enumerate()
+                    {
+                        // Quarter 0 faces inward from the bottom right corner, and so on.
+                        if opposite {
+                            quarters[quarter] = e;
+                        }
+                    }
+                }
+
+                // Fill the cell. A quarter that stays with its dot leans a quarter
+                // of the way toward soft neighbors on its own two sides.
+                let color = pixels[e];
+                let mut values = [color; 4];
+                // Shaded screens have no soft steps, and flat areas nothing to blend.
+                if shades.is_none() && [a, b, c, d, f, g, h, i].iter().any(|&n| pixels[n] != color)
+                {
+                    let soft = |n: usize| contrast(color, pixels[n]) < EDGE;
+                    let near = |n: usize, yes: bool| if yes { pixels[n] } else { color };
+                    let [sb, sd, sf, sh] = [b, d, f, h].map(soft);
+                    let (vb, vd) = (near(b, sb), near(d, sd));
+                    let (vf, vh) = (near(f, sf), near(h, sh));
+                    let corner = |n, two_sides: bool| near(n, two_sides && soft(n));
+                    values = [
+                        lean(color, vb, vd, corner(a, sb && sd)),
+                        lean(color, vb, vf, corner(c, sb && sf)),
+                        lean(color, vh, vd, corner(g, sh && sd)),
+                        lean(color, vh, vf, corner(i, sh && sf)),
+                    ];
+                }
+                let cell = 4 * (e - e % width - first * width) + 2 * (e % width);
+                for (quarter, mut from) in quarters.into_iter().enumerate() {
+                    let at_out = cell + quarter % 2 + quarter / 2 * 2 * width;
+                    out[at_out] = if from != e && edge(e, from) {
+                        pixels[from]
+                    } else {
+                        from = e;
+                        values[quarter]
+                    };
+                    if let (Some(result), Some(shades)) = (&mut out_shades, shades) {
+                        result[at_out] = shades[from];
+                    }
+                }
+            }
+        }
+    };
+
+    // Large frames are split into bands of rows, one per thread.
+    let threads = if width * height < 4096 {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+    };
+    let rows = height.div_ceil(threads);
+    let mut shade_bands = result_shades
+        .as_mut()
+        .map(|s| s.chunks_mut(rows * 4 * width));
+    std::thread::scope(|scope| {
+        let mut bands = result.pixels.chunks_mut(rows * 4 * width).enumerate();
+        // The last band runs here, so small frames spawn nothing.
+        let own = bands.next_back();
+        for (n, out) in bands {
+            let shades = shade_bands.as_mut().and_then(Iterator::next);
+            let band = &band;
+            scope.spawn(move || band(n * rows, out, shades));
+        }
+        if let Some((n, out)) = own {
+            band(n * rows, out, shade_bands.as_mut().and_then(Iterator::next));
+        }
+    });
+    (result, result_shades)
+}
+
+/// The sample a quarter of a dot away from `dot` toward two of its sides:
+/// 9, 3, 3 and 1 sixteenths of each channel, rounding halves up.
+#[inline]
+fn lean(dot: Color32, side: Color32, other: Color32, diagonal: Color32) -> Color32 {
+    // Give each channel 16 bits so all four can be weighted at once.
+    const BYTES: u64 = 0x00ff_00ff_00ff_00ff;
+    let wide = |c: Color32| {
+        let c = u64::from(u32::from_le_bytes(c.to_array()));
+        (c | c << 24) & BYTES
+    };
+    let sum = 9 * wide(dot) + 3 * (wide(side) + wide(other)) + wide(diagonal);
+    let mean = ((sum + 0x0008_0008_0008_0008) >> 4) & BYTES;
+    let [r, g, b, a] = ((mean | mean >> 24) as u32).to_le_bytes();
+    Color32::from_rgba_premultiplied(r, g, b, a)
 }
 
 fn expand_with<const CRISP: bool>(source: &ColorImage, factor: usize) -> ColorImage {
@@ -305,6 +519,30 @@ mod tests {
     }
 
     #[test]
+    fn packed_lean_matches_each_channel() {
+        let color = |i: u32| {
+            let [r, g, b, a] = i.wrapping_mul(2_654_435_761).to_le_bytes();
+            Color32::from_rgba_premultiplied(r, g, b, a)
+        };
+        let extremes = [Color32::TRANSPARENT, Color32::WHITE];
+        let samples: Vec<_> = extremes.into_iter().chain((1..40).map(color)).collect();
+        for (n, &dot) in samples.iter().enumerate() {
+            for &side in &samples {
+                let other = samples[(n * 7 + 3) % samples.len()];
+                for &diagonal in &samples {
+                    let expected: [u8; 4] = std::array::from_fn(|i| {
+                        let sum = 9 * u16::from(dot[i])
+                            + 3 * (u16::from(side[i]) + u16::from(other[i]))
+                            + u16::from(diagonal[i]);
+                        ((sum + 8) / 16) as u8
+                    });
+                    assert_eq!(lean(dot, side, other, diagonal).to_array(), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn original_pixels_survive_both_scales() {
         let source = ColorImage::from_gray_iter([16, 16], 0..=255);
         let original = source.clone();
@@ -457,25 +695,41 @@ mod tests {
         source
     }
 
+    /// The shade of each dot in a black and white drawing.
+    fn ids(source: &ColorImage) -> Vec<u8> {
+        source
+            .pixels
+            .iter()
+            .map(|&p| u8::from(p == Color32::WHITE))
+            .collect()
+    }
+
+    /// Clean both as a color screen and as a shaded one; they must agree.
+    fn clean(source: &ColorImage, factor: usize) -> ColorImage {
+        let color = expand_clean(source, None, factor);
+        assert!(color == expand_clean(source, Some(&ids(source)), factor));
+        color
+    }
+
     #[test]
     fn clean_invents_no_colors_at_strong_edges() {
         let source = drawing(&[(1, 1), (2, 2), (3, 3), (4, 3), (5, 3), (3, 4), (6, 0)]);
         for factor in [2, 4] {
-            let expanded = expand_clean(&source, factor);
+            let expanded = expand_clean(&source, None, factor);
             assert!(expanded
                 .pixels
                 .iter()
                 .all(|&p| p == Color32::BLACK || p == Color32::WHITE));
         }
-        assert!(expand_clean(&source, 1) == source);
+        assert!(clean(&source, 1) == source);
     }
 
     #[test]
     fn clean_keeps_dots_and_lines_whole_and_diagonals_connected() {
-        let dot = expand_clean(&drawing(&[(3, 3)]), 2);
+        let dot = clean(&drawing(&[(3, 3)]), 2);
         let lit = dot.pixels.iter().filter(|&&p| p == Color32::WHITE).count();
         assert_eq!(lit, 4);
-        let line = expand_clean(&drawing(&[0, 1, 2, 3, 4, 5, 6].map(|y| (3, y))), 2);
+        let line = clean(&drawing(&[0, 1, 2, 3, 4, 5, 6].map(|y| (3, y))), 2);
         for y in 0..14 {
             assert_eq!(line[(6, y)], Color32::WHITE);
             assert_eq!(line[(7, y)], Color32::WHITE);
@@ -483,7 +737,7 @@ mod tests {
         }
         for descending in [true, false] {
             let at = [0, 1, 2, 3, 4, 5, 6].map(|y| (if descending { y } else { 6 - y }, y));
-            let image = expand_clean(&drawing(&at), 2);
+            let image = clean(&drawing(&at), 2);
             for y in 0..6 {
                 let x = if descending { y } else { 5 - y };
                 assert_eq!(image[(2 * x + 1, 2 * y + 1)], Color32::WHITE);
@@ -522,19 +776,246 @@ mod tests {
             (5, 5),
             (6, 6),
         ]);
+        let transpose = |image: &ColorImage| {
+            let mut out = image.clone();
+            for y in 0..image.height() {
+                for x in 0..image.width() {
+                    out[(y, x)] = image[(x, y)];
+                }
+            }
+            out
+        };
         for factor in [2, 4] {
-            let expanded = expand_clean(&source, factor);
+            let expanded = clean(&source, factor);
             for across in [true, false] {
-                assert!(expand_clean(&flip(&source, across), factor) == flip(&expanded, across));
+                assert!(clean(&flip(&source, across), factor) == flip(&expanded, across));
+            }
+            assert!(clean(&transpose(&source), factor) == transpose(&expanded));
+        }
+    }
+
+    /// Writes comparison sheets for manual inspection and times Clean 4× on
+    /// a GBA-sized frame. Run with
+    /// `PXS_RENDER=<dir> cargo test --release -p afterglow render_clean -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn render_clean_comparison() {
+        use crate::style::{rgb, PALETTES};
+        let dir = std::path::PathBuf::from(std::env::var("PXS_RENDER").expect("PXS_RENDER"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let nearest = |image: &ColorImage, by: usize| {
+            let [w, h] = image.size;
+            let mut out = ColorImage::new([w * by, h * by], Color32::BLACK);
+            for y in 0..h * by {
+                for x in 0..w * by {
+                    out[(x, y)] = image[(x / by, y / by)];
+                }
+            }
+            out
+        };
+        let save = |name: &str, parts: &[ColorImage]| {
+            let width = parts.iter().map(|p| p.width() + 8).sum::<usize>();
+            let height = parts.iter().map(ColorImage::height).max().unwrap();
+            let mut sheet = ColorImage::new([width, height], Color32::from_gray(255));
+            let mut left = 0;
+            for part in parts {
+                for y in 0..part.height() {
+                    for x in 0..part.width() {
+                        sheet[(left + x, y)] = part[(x, y)];
+                    }
+                }
+                left += part.width() + 8;
+            }
+            let file = std::fs::File::create(dir.join(format!("{name}.png"))).unwrap();
+            let mut enc = png::Encoder::new(file, width as u32, height as u32);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let bytes: Vec<u8> = sheet.pixels.iter().flat_map(|p| p.to_array()).collect();
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&bytes)
+                .unwrap();
+        };
+
+        let mut machine = afterglow_core::Machine::new(crate::storage::STARFALL.to_vec()).unwrap();
+        machine.run_until(afterglow_core::FRAME * 120);
+        let shades = machine.bus.ppu.frame.clone();
+        for (name, palette) in [PALETTES[0], PALETTES[1], PALETTES[4]] {
+            let palette = palette.map(rgb);
+            let mut frame = ColorImage::new([160, 144], Color32::BLACK);
+            for (dst, &i) in frame.pixels.iter_mut().zip(&shades) {
+                *dst = palette[i as usize];
+            }
+            let two = expand_clean(&frame, Some(&shades), 2);
+            let four = expand_clean(&frame, Some(&shades), 4);
+            save(
+                &format!("starfall-{name}"),
+                &[nearest(&frame, 4), nearest(&two, 2), four],
+            );
+        }
+        let (dog, ids) = crate::settings::dog();
+        save(
+            "dog",
+            &[
+                nearest(&dog, 16),
+                nearest(&expand_clean(&dog, Some(&ids), 2), 8),
+                nearest(&expand_clean(&dog, Some(&ids), 4), 4),
+            ],
+        );
+
+        // A GBA-sized frame with both pixel art and soft shading.
+        let mut gba = ColorImage::new([240, 160], Color32::BLACK);
+        for y in 0..160 {
+            for x in 0..240 {
+                gba[(x, y)] = if x < 160 && y < 144 {
+                    rgb([0xe1f6b3, 0x98c87a, 0x437466, 0x122f33][shades[y * 160 + x] as usize])
+                } else {
+                    Color32::from_rgb((x * 3) as u8, (y * 5 / 4) as u8, 90)
+                };
+            }
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(expand_clean(&gba, None, 4));
+        }
+        println!(
+            "Clean 4x GBA frame: {:.2} ms",
+            start.elapsed().as_secs_f64() * 50.
+        );
+    }
+
+    #[test]
+    fn clean_centers_soft_shading() {
+        let soft = ColorImage::from_gray([2, 1], &[100, 140]);
+        let expanded = expand_clean(&soft, None, 2);
+        let row = [100, 110, 130, 140].map(Color32::from_gray);
+        assert_eq!(expanded.pixels, [row, row].concat());
+        // A shaded screen has no soft steps to blend.
+        let expanded = expand_clean(&soft, Some(&[0, 1]), 2);
+        let row = [100, 100, 140, 140].map(Color32::from_gray);
+        assert_eq!(expanded.pixels, [row, row].concat());
+    }
+
+    /// A picture of shades `0..4` in the colors of `palette`.
+    fn shaded(width: usize, shades: &[u8], palette: [u32; 4]) -> ColorImage {
+        ColorImage {
+            size: [width, shades.len() / width],
+            pixels: shades
+                .iter()
+                .map(|&s| crate::style::rgb(palette[usize::from(s)]))
+                .collect(),
+        }
+    }
+
+    /// Every one of the four shades, scattered without a repeating pattern.
+    fn noise() -> Vec<u8> {
+        (0..16 * 12_u32)
+            .map(|i| ((i.wrapping_mul(2_654_435_761) >> 13) % 4) as u8)
+            .collect()
+    }
+
+    #[test]
+    fn clean_tells_close_palette_shades_apart() {
+        // The DMG palette's two light shades, then its two dark ones.
+        let palette = [0x9bbc0f, 0x8bac0f, 0x306230, 0x0f380f];
+        for (dot, background) in [(0, 1), (1, 0), (2, 3), (3, 2)] {
+            let mut shades = vec![background; 36];
+            for i in 0..6 {
+                shades[i * 7] = dot;
+            }
+            let source = shaded(6, &shades, palette);
+            let expanded = expand_clean(&source, Some(&shades), 2);
+            // The diagonal is joined, in solid palette colors only.
+            assert_eq!(expanded[(5, 5)], source[(0, 0)]);
+            assert!(expanded.pixels.iter().all(|p| source.pixels.contains(p)));
+        }
+        let shades = noise();
+        let source = shaded(16, &shades, palette);
+        for factor in [2, 4] {
+            let expanded = expand_clean(&source, Some(&shades), factor);
+            assert!(expanded.pixels.iter().all(|p| source.pixels.contains(p)));
+        }
+    }
+
+    #[test]
+    fn clean_shapes_ignore_dimmed_scanlines() {
+        let palette = [0xe1f6b3, 0x98c87a, 0x437466, 0x122f33];
+        let shades = noise();
+        let plain = shaded(16, &shades, palette);
+        let mut dimmed = plain.clone();
+        for (i, p) in dimmed.pixels.iter_mut().enumerate() {
+            if (i / 16) % 2 == 1 {
+                *p = p.gamma_multiply(0.94);
+                p[3] = 255;
+            }
+        }
+        let (_, expected) = double_clean(&plain, Some(&shades));
+        let (_, found) = double_clean(&dimmed, Some(&shades));
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn clean_draws_two_to_one_slopes_evenly() {
+        // A dark hill that rises one dot for every two across.
+        for (hill, sky) in [
+            (Color32::BLACK, Color32::WHITE),
+            (Color32::WHITE, Color32::BLACK),
+        ] {
+            let mut source = ColorImage::new([16, 12], sky);
+            for x in 0..16 {
+                for y in 10 - x / 2..12 {
+                    source[(x, y)] = hill;
+                }
+            }
+            let expanded = clean(&source, 2);
+            let top = |x| (0..24).find(|&y| expanded[(x, y)] == hill).unwrap();
+            // Away from the picture edges, a step every two samples, not four.
+            let tops: Vec<usize> = (8..24).map(top).collect();
+            assert!(
+                tops.windows(3).all(|t| t[0] - t[2] == 1),
+                "uneven slope {tops:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn clean_bands_join_without_seams() {
+        // Large enough to be split across threads. The same rows alone are
+        // small enough to run as one band.
+        let shades: Vec<u8> = (0..16 * 400_u32)
+            .map(|i| ((i.wrapping_mul(2_654_435_761) >> 13) % 4) as u8)
+            .collect();
+        let palette = [0xe1f6b3, 0x98c87a, 0x437466, 0x122f33];
+        for colored in [true, false] {
+            let whole = shaded(16, &shades, palette);
+            let keys = (!colored).then_some(&shades[..]);
+            let (image, _) = double_clean(&whole, keys);
+            for first in (0..400 - 40).step_by(30) {
+                let range = first * 16..(first + 40) * 16;
+                let part = shaded(16, &shades[range.clone()], palette);
+                let (expected, _) = double_clean(&part, keys.map(|k| &k[range.clone()]));
+                // Rules look up to three rows away.
+                for y in 6..74 {
+                    for x in 0..32 {
+                        assert_eq!(image[(x, 2 * first + y)], expected[(x, y)], "{x},{y}");
+                    }
+                }
             }
         }
     }
 
     #[test]
-    fn clean_still_blends_soft_shading() {
-        let soft = ColorImage::from_gray([2, 1], &[100, 140]);
-        let expanded = expand_clean(&soft, 2);
-        assert_eq!(expanded[(1, 0)], Color32::from_gray(120));
-        assert_eq!(expanded[(1, 1)], Color32::from_gray(120));
+    fn clean_reconnects_a_crossing_line() {
+        // A dot pointing left out of a stroke: its right half joins the stroke.
+        let source = drawing(&[(3, 2), (4, 3), (3, 4)]);
+        let expanded = clean(&source, 2);
+        for (at, color) in [
+            ((6, 6), Color32::BLACK),
+            ((7, 6), Color32::WHITE),
+            ((6, 7), Color32::BLACK),
+            ((7, 7), Color32::WHITE),
+        ] {
+            assert_eq!(expanded[at], color, "{at:?}");
+        }
     }
 }

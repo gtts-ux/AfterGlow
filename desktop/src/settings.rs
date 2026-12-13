@@ -24,7 +24,8 @@ fn channels(c: Color32) -> [u8; 3] {
 }
 
 // Original 16 × 16 sprite, with the same PXS pipeline as the game.
-fn dog() -> ColorImage {
+/// The preview sprite and the shade of each dot, as a game screen supplies them.
+pub(crate) fn dog() -> (ColorImage, Vec<u8>) {
     let rows = [
         "................",
         "...##......##...",
@@ -43,19 +44,23 @@ fn dog() -> ColorImage {
         ".......##.......",
         "................",
     ];
+    let colors = [
+        (b'#', 0x2a2029),
+        (b'o', 0xf8a554),
+        (b'p', 0xff7685),
+        (b'W', 0xfff1d4),
+        (b'.', 0x77c8bb),
+    ];
+    let shades: Vec<u8> = rows
+        .iter()
+        .flat_map(|row| row.bytes())
+        .map(|c| colors.iter().position(|&(key, _)| key == c).unwrap() as u8)
+        .collect();
     let mut image = ColorImage::new([16, 16], Color32::TRANSPARENT);
-    for (y, row) in rows.iter().enumerate() {
-        for (x, c) in row.bytes().enumerate() {
-            image[(x, y)] = match c {
-                b'#' => rgb(0x2a2029),
-                b'o' => rgb(0xf8a554),
-                b'p' => rgb(0xff7685),
-                b'W' => rgb(0xfff1d4),
-                _ => rgb(0x77c8bb),
-            };
-        }
+    for (pixel, &shade) in image.pixels.iter_mut().zip(&shades) {
+        *pixel = rgb(colors[usize::from(shade)].1);
     }
-    image
+    (image, shades)
 }
 
 impl Preferences {
@@ -71,9 +76,9 @@ impl Preferences {
             }
         }
         if self.dog.is_empty() {
-            let source = dog();
+            let (source, shades) = dog();
             for (factor, style) in [(1, 0), (2, 0), (4, 0), (2, 1), (4, 1), (2, 2), (4, 2)] {
-                let image = pxs::expand_style(&source, factor, style);
+                let image = pxs::expand_style(&source, Some(&shades), factor, style);
                 self.dog.push(ctx.load_texture(
                     format!("PXS {factor} style {style}"),
                     image,
@@ -417,7 +422,7 @@ impl App {
             ),
             (
                 "Clean",
-                "Solid outlines with no blurred ring. Only soft shading is blended",
+                "Solid outlines and smooth slopes. Only soft shading is blended",
             ),
         ]
         .into_iter()

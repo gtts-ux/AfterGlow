@@ -32,7 +32,9 @@ Each [2× pass](../desktop/src/pxs.rs) keeps the original pixels and fills horiz
 
 With 2× or 4× selected, choose **Smooth** (the blend above) or **Crisp**. Crisp keeps thin lines, lettering and single-pixel details sharper while still smoothing diagonals.
 
-0.4.2 adds **Clean**. Smooth and Crisp put an in-between color along every strong edge, which reads as a ring around dark outlines. Clean blends only similar colors and otherwise copies a neighbor, cutting corners where the surrounding pixels show a diagonal. The corner rules follow the Scale2x (EPX) family of pixel art scalers. From 0.4.3 they apply to all four sides, so unlike the other styles Clean may recolor a corner of an original pixel.
+0.4.2 adds **Clean**. Smooth and Crisp put an in-between color along every strong edge, which reads as a ring around dark outlines. Clean blends only similar colors and otherwise copies a neighbor.
+
+From 0.4.5 Clean follows the [MMPX](https://casual-effects.com/research/McGuire2021PixelArt/index.html) rules by Morgan McGuire and Mara Gagiu. Compared with the earlier rules it also draws 2:1 slopes, keeps square corners square, reconnects crossing lines and points the tips of small triangles. A rule may recolor part of an original pixel. On Game Boy screens Clean compares the four palette shades themselves, so shades that look alike, such as the DMG palette's two greens, keep a solid edge. Soft color shading on Game Boy Color and Advance is blended evenly around each pixel. Large frames are processed on up to four CPU cores.
 
 ## Frame rate (0.4.1)
 

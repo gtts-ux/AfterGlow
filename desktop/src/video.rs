@@ -54,8 +54,10 @@ impl Video {
             });
             self.last = Some(key);
             let mut image = ColorImage::new(key.size, Color32::BLACK);
+            let mut shades = None;
             match pixels {
                 FramePixels::Shades(indices, palette) => {
+                    shades = Some(indices);
                     for (dst, &index) in image.pixels.iter_mut().zip(indices) {
                         *dst = palette[index as usize];
                     }
@@ -94,7 +96,7 @@ impl Video {
                         }
                     }
                 }
-                let output = process(image, key.display);
+                let output = process(image, shades, key.display);
                 if let Some(texture) = &mut self.texture {
                     if texture.size() == output.size {
                         // Replace the contents without redefining GPU storage on each LCD update.
@@ -117,13 +119,13 @@ impl Video {
 
 /// Apply the grid at the original dot spacing. The texture stays at most
 /// four times the original width and height, even with both effects active.
-fn process(native: ColorImage, options: DisplayOptions) -> ColorImage {
+fn process(native: ColorImage, shades: Option<&[u8]>, options: DisplayOptions) -> ColorImage {
     let [width, height] = native.size;
     let factor = options.factor;
     let expanded = if factor == 1 {
         native
     } else {
-        pxs::expand_style(&native, factor, options.style)
+        pxs::expand_style(&native, shades, factor, options.style)
     };
     if !options.grid {
         return expanded;
@@ -247,13 +249,13 @@ mod tests {
                     grid: false,
                     lcd: false,
                 };
-                let output = process(native.clone(), opts);
+                let output = process(native.clone(), None, opts);
                 assert_eq!(output.size, [w * factor, h * factor]);
                 if factor == 1 {
                     assert!(native == output)
                 }
                 opts.grid = true;
-                let output = process(native.clone(), opts);
+                let output = process(native.clone(), None, opts);
                 assert_eq!(output.size, [w * 4, h * 4]);
                 assert_eq!(output[(0, 0)], Color32::WHITE);
                 assert_eq!(output[(3, 1)], Color32::from_gray(204));
