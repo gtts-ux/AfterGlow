@@ -75,7 +75,7 @@ fn scan_pad(pad: &GameController, previous: u32) -> u32 {
     held
 }
 
-fn map_pad(mapping: &[String; 8], previous: u32, mut held: u32) -> (u8, Option<String>) {
+fn map_pad(mapping: &[String; 10], previous: u32, mut held: u32) -> (u16, Option<String>) {
     let new = held & !previous;
     let pressed = (new != 0).then(|| pad_name(new.trailing_zeros() as usize).to_owned());
     let mut keys = 0;
@@ -94,6 +94,15 @@ fn map_pad(mapping: &[String; 8], previous: u32, mut held: u32) -> (u8, Option<S
             let dir = i - BUTTONS.len();
             if mapping[dir] == BUTTONS[dir].1 && !mapping.iter().any(|label| label == name) {
                 keys |= 1 << dir;
+            }
+        }
+        // Likewise, an unassigned trigger mirrors its default bumper.
+        for side in 0..2 {
+            if name == ["LT", "RT"][side]
+                && mapping[8 + side] == ["LB", "RB"][side]
+                && !mapping.iter().any(|label| label == name)
+            {
+                keys |= 1 << (8 + side);
             }
         }
     }
@@ -448,7 +457,7 @@ impl Devices {
             previous: 0,
         }
     }
-    pub fn poll(&mut self, mapping: &[String; 8]) -> (u8, Option<String>) {
+    pub fn poll(&mut self, mapping: &[String; 10]) -> (u16, Option<String>) {
         let held = self.shared.lock().unwrap().held;
         let result = map_pad(mapping, self.previous, held);
         self.previous = held;
@@ -498,7 +507,7 @@ mod tests {
 
     #[test]
     fn physical_controls_map_to_bus_bits_and_edge_events() {
-        let mut map = default_pad();
+        let mut map = crate::storage::Config::default().bindings(true);
         for i in 0..8 {
             let press = 1u32 << i;
             assert_eq!(map_pad(&map, 0, press), (1 << i, Some(map[i].clone())));
@@ -513,6 +522,18 @@ mod tests {
             (0x30, Some("LS Left".into()))
         );
         assert_eq!(map_pad(&map, left, 0), (0, None));
+        let button = |name: &str| {
+            (0..BUTTONS.len() + AXES.len())
+                .find(|&i| pad_name(i) == name)
+                .map(|i| 1u32 << i)
+                .unwrap()
+        };
+        for (name, bit) in [("LB", 256), ("LT", 256), ("RB", 512), ("RT", 512)] {
+            assert_eq!(map_pad(&map, 0, button(name)).0, bit, "{name}");
+        }
+        // A trigger bound elsewhere stops mirroring its bumper.
+        map[4] = "LT".into();
+        assert_eq!(map_pad(&map, 0, button("LT")).0, 16);
         for i in 0..BUTTONS.len() + AXES.len() {
             map[7] = pad_name(i).into();
             assert_eq!(map_pad(&map, 0, 1 << i).0 & 128, 128);

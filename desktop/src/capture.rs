@@ -411,8 +411,10 @@ impl Run {
                 assert_eq!(app.video.size(), Some([240, 160]));
                 app.cfg.pxs_style = 0;
             }
-            152 => {
-                assert!(app.page == Page::Settings);
+            150 => app.page = Page::Controls,
+            153 => capture = Some("ControlsGba"),
+            158 => {
+                assert!(app.page == Page::Controls);
                 assert!(self.pending.is_none());
                 println!("Settings checks passed including pointer input, comparison, shortcuts, disk storage, FPS limits, restore and DMG/CGB/GBA PXS textures");
                 ctx.send_viewport_cmd(ViewportCommand::Close)

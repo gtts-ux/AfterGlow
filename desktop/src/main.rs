@@ -52,7 +52,7 @@ struct App {
     core_ms: f64,
     work: f64,
     budget: f64,
-    keys: u8,
+    keys: u16,
     status: Option<(String, Instant)>,
     binding: Option<(bool, usize)>,
     video: video::Video,
@@ -83,7 +83,7 @@ impl App {
             .unwrap_or_default();
         cfg.normalize();
         style::apply_theme(&cc.egui_ctx, cfg.style);
-        for name in &mut cfg.keys {
+        for name in cfg.keys.iter_mut().chain(&mut cfg.shoulder_keys) {
             if let Some(key) = Key::from_name(name) {
                 *name = key.name().to_owned()
             }
@@ -311,7 +311,7 @@ impl App {
         self.last = Instant::now();
     }
     fn input(&mut self, ctx: &Context) {
-        let (pad, button) = self.devices.poll(&self.cfg.pad);
+        let (pad, button) = self.devices.poll(&self.cfg.bindings(true));
         let key = |k| ctx.input(|i| i.key_pressed(k));
         if let Some((is_pad, index)) = self.binding {
             let value = if is_pad {
@@ -345,16 +345,7 @@ impl App {
                     self.notify("Reserved shortcut · choose another key");
                     return;
                 }
-                let set = if is_pad {
-                    &mut self.cfg.pad
-                } else {
-                    &mut self.cfg.keys
-                };
-                if let Some(other) = set.iter().position(|s| *s == v) {
-                    set.swap(index, other)
-                } else {
-                    set[index] = v
-                }
+                self.cfg.bind(is_pad, index, v);
                 self.binding = None;
                 self.save_config()
             }
@@ -403,9 +394,10 @@ impl App {
             if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::R)) {
                 self.reset()
             }
+            let keys = self.cfg.bindings(false);
             ctx.input(|i| {
                 if !i.modifiers.command {
-                    for (j, s) in self.cfg.keys.iter().enumerate() {
+                    for (j, s) in keys.iter().enumerate() {
                         if Key::from_name(s).is_some_and(|k| i.key_down(k)) {
                             mask |= 1 << j
                         }
@@ -415,17 +407,9 @@ impl App {
         }
         self.keys = mask;
         if let Some(machine) = &mut self.gba {
-            let mut keys = gba::buttons(mask);
-            if !typing && self.page == Page::Player {
-                for (key, bit) in gba::EXTRA_KEYS {
-                    if ctx.input(|i| i.key_down(key) && !i.modifiers.command) {
-                        keys |= bit;
-                    }
-                }
-            }
-            machine.bus.keys = keys;
+            machine.bus.keys = gba::buttons(mask);
         } else {
-            self.machine.bus.set_keys(mask);
+            self.machine.bus.set_keys(mask as u8);
         }
     }
     fn update_rates(&mut self, now: Instant) {

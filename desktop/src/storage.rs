@@ -44,6 +44,9 @@ pub struct Config {
     pub games: Vec<Game>,
     pub keys: [String; 8],
     pub pad: [String; 8],
+    /// Game Boy Advance L and R. Kept apart so older settings files still load.
+    pub shoulder_keys: [String; 2],
+    pub shoulder_pad: [String; 2],
     pub palette: usize,
     pub volume: f32,
     pub grid: bool,
@@ -75,6 +78,8 @@ impl Default for Config {
             ]
             .map(String::from),
             pad: devices::default_pad(),
+            shoulder_keys: ["A", "S"].map(String::from),
+            shoulder_pad: ["LB", "RB"].map(String::from),
             palette: 0,
             volume: 0.65,
             grid: false,
@@ -91,7 +96,42 @@ impl Default for Config {
     }
 }
 impl Config {
+    /// All bindings in `ACTIONS` order: the eight Game Boy inputs, then L and R.
+    pub fn bindings(&self, pad: bool) -> [String; 10] {
+        let (main, shoulders) = if pad {
+            (&self.pad, &self.shoulder_pad)
+        } else {
+            (&self.keys, &self.shoulder_keys)
+        };
+        std::array::from_fn(|i| main.get(i).unwrap_or_else(|| &shoulders[i - 8]).clone())
+    }
+    /// Assign `value` to an action. A value already in use swaps places.
+    pub fn bind(&mut self, pad: bool, index: usize, value: String) {
+        let mut all = self.bindings(pad);
+        match all.iter().position(|s| *s == value) {
+            Some(other) => all.swap(index, other),
+            None => all[index] = value,
+        }
+        let (main, shoulders) = if pad {
+            (&mut self.pad, &mut self.shoulder_pad)
+        } else {
+            (&mut self.keys, &mut self.shoulder_keys)
+        };
+        main.clone_from_slice(&all[..8]);
+        shoulders.clone_from_slice(&all[8..]);
+    }
     pub fn normalize(&mut self) {
+        // Settings saved before L and R existed may already use their defaults.
+        free_shoulders(
+            &self.keys,
+            &mut self.shoulder_keys,
+            &["A", "S", "Q", "W", "D", "C"],
+        );
+        free_shoulders(
+            &self.pad,
+            &mut self.shoulder_pad,
+            &["LB", "RB", "LT", "RT", "X", "Y"],
+        );
         self.palette = self.palette.min(crate::style::PALETTES.len() - 1);
         self.scale = self.scale.min(4);
         self.slot = self.slot.clamp(1, 9);
@@ -108,6 +148,18 @@ impl Config {
         }
         if !matches!(self.pxs, 1 | 2 | 4) {
             self.pxs = 1
+        }
+    }
+}
+fn free_shoulders(used: &[String; 8], shoulders: &mut [String; 2], spares: &[&str]) {
+    for i in 0..2 {
+        if used.contains(&shoulders[i]) || (i == 1 && shoulders[0] == shoulders[1]) {
+            if let Some(free) = spares
+                .iter()
+                .find(|s| !used.iter().chain(shoulders.iter()).any(|u| u == *s))
+            {
+                shoulders[i] = (*free).to_owned();
+            }
         }
     }
 }
@@ -190,6 +242,27 @@ mod tests {
                 restored.style
             ),
             (240, 4, 3, 2)
+        );
+    }
+
+    #[test]
+    fn shoulder_bindings_migrate_and_swap() {
+        let mut cfg: Config = serde_json::from_str(
+            r#"{"keys":["Right","Left","Up","Down","A","Z","Backspace","Enter"]}"#,
+        )
+        .unwrap();
+        cfg.normalize();
+        assert_eq!(cfg.shoulder_keys, ["Q", "S"]);
+        assert_eq!(cfg.shoulder_pad, ["LB", "RB"]);
+        cfg.bind(false, 8, "Z".into());
+        assert_eq!(
+            (cfg.keys[5].as_str(), cfg.shoulder_keys[0].as_str()),
+            ("Q", "Z")
+        );
+        cfg.bind(true, 4, "RB".into());
+        assert_eq!(
+            (cfg.pad[4].as_str(), cfg.shoulder_pad[1].as_str()),
+            ("RB", "A")
         );
     }
 

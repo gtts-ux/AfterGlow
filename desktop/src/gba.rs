@@ -4,12 +4,11 @@
 use super::*;
 use afterglow_gba::{Gba, CLOCK, HEIGHT, WIDTH};
 
-pub const EXTRA_KEYS: [(Key, u16); 2] = [(Key::S, 1 << 8), (Key::A, 1 << 9)];
-
 /// Game Boy binding order (Right Left Up Down A B Select Start) to the GBA
-/// register order (A B Select Start Right Left Up Down).
-pub fn buttons(mask: u8) -> u16 {
-    u16::from(mask.rotate_left(4))
+/// register order (A B Select Start Right Left Up Down). Bits 8 and 9 are L
+/// and R here, and R and L in the register.
+pub fn buttons(mask: u16) -> u16 {
+    u16::from((mask as u8).rotate_left(4)) | (mask & 0x100) << 1 | (mask & 0x200) >> 1
 }
 
 impl App {
@@ -120,6 +119,17 @@ impl App {
             vec2(WIDTH as f32, HEIGHT as f32)
         } else {
             vec2(160., 144.)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn inputs_reach_their_register_bits() {
+        // Right, A, L, R in binding order.
+        for (input, bit) in [(0, 4), (4, 0), (8, 9), (9, 8)] {
+            assert_eq!(super::buttons(1 << input), 1 << bit);
         }
     }
 }

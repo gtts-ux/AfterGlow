@@ -1,5 +1,17 @@
 use super::*;
-const ACTIONS: [&str; 8] = ["Right", "Left", "Up", "Down", "A", "B", "Select", "Start"];
+/// The last two exist only on the Game Boy Advance.
+const ACTIONS: [&str; 10] = [
+    "Right",
+    "Left",
+    "Up",
+    "Down",
+    "A",
+    "B",
+    "Select",
+    "Start",
+    "L shoulder",
+    "R shoulder",
+];
 fn key_label(s: &str) -> &str {
     match s {
         "ArrowLeft" => "Left",
@@ -694,7 +706,9 @@ impl App {
     fn controls(&mut self, ui: &Ui, w: f32, h: f32) {
         let colors = theme(ui);
         let x = (w - 770.) / 2.;
-        let step = ((h - 262.) / 8.).min(58.);
+        let gba = self.gba.is_some();
+        let rows = if gba { ACTIONS.len() } else { 8 };
+        let step = ((h - 262.) / rows as f32).min(58.);
         text(ui, x, 123., "Controls", 29., colors.text);
         text(
             ui,
@@ -714,10 +728,13 @@ impl App {
         {
             self.cfg.keys = Config::default().keys;
             self.cfg.pad = devices::default_pad();
+            self.cfg.shoulder_keys = Config::default().shoulder_keys;
+            self.cfg.shoulder_pad = Config::default().shoulder_pad;
             self.binding = None;
             self.save_config();
         }
-        text(ui, x, 209., "Game Boy", 15., colors.muted);
+        let system = if gba { "Game Boy Advance" } else { "Game Boy" };
+        text(ui, x, 209., system, 15., colors.muted);
         text(ui, x + 180., 209., "Keyboard", 15., colors.muted);
         label_fit(
             ui,
@@ -729,7 +746,8 @@ impl App {
             15.,
             colors.muted,
         );
-        for (i, name) in ACTIONS.iter().enumerate() {
+        let (keys, pad) = (self.cfg.bindings(false), self.cfg.bindings(true));
+        for (i, name) in ACTIONS.iter().take(rows).enumerate() {
             let y = 226. + step * i as f32;
             line(ui, x, y, 770.);
             let active = self.keys & (1 << i) != 0;
@@ -742,8 +760,8 @@ impl App {
                 if active { colors.accent } else { colors.text },
             );
             for (pad, px, s) in [
-                (false, x + 180., key_label(&self.cfg.keys[i])),
-                (true, x + 458., self.cfg.pad[i].as_str()),
+                (false, x + 180., key_label(&keys[i])),
+                (true, x + 458., pad[i].as_str()),
             ] {
                 let waiting = self.binding == Some((pad, i));
                 if button(
