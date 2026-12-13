@@ -544,7 +544,7 @@ impl App {
             );
         }
     }
-    fn controls(&mut self, ui: &Ui, w: f32, h: f32) {
+    fn controls(&mut self, ui: &mut Ui, w: f32, h: f32) {
         let colors = theme(ui);
         let x = (w - 770.) / 2.;
         let gba = self.gba.is_some();

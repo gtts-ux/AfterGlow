@@ -146,6 +146,7 @@ impl Config {
         shoulders.clone_from_slice(&all[8..]);
     }
     pub fn normalize(&mut self) {
+        self.wheel.normalize();
         // Settings saved before L and R existed may already use their defaults.
         free_shoulders(
             &self.keys,

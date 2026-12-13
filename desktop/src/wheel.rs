@@ -11,13 +11,23 @@ pub(crate) const ENABLED: bool = cfg!(target_os = "windows");
 const DEAD: f32 = 0.06;
 /// How far an axis must move, out of 32767, to be chosen during setup.
 const MOVED: i32 = 3000;
+/// Degrees of full steering, lock to lock, that can be chosen.
+const LOCK: std::ops::RangeInclusive<u16> = 90..=1800;
+/// Degrees a wheel base can be set to turn.
+const ROTATION: std::ops::RangeInclusive<u16> = 90..=2000;
 const PARTS: [(&str, &str); 3] = [
     (
         "Steering",
-        "Center the wheel, press Set, turn right as far as you want for full steering, then press Done.",
+        "Center the wheel, press Set, turn right about a quarter turn, then press Done.",
     ),
-    ("Gas", "Release the pedal, press Set, press it fully, then press Done."),
-    ("Brake", "Release the pedal, press Set, press it fully, then press Done."),
+    (
+        "Gas",
+        "Release the pedal, press Set, press it fully, then press Done.",
+    ),
+    (
+        "Brake",
+        "Release the pedal, press Set, press it fully, then press Done.",
+    ),
 ];
 
 /// One axis of one device as it is now.
@@ -36,21 +46,78 @@ pub struct AxisMap {
     full: i16,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct WheelMap {
     steer: Option<AxisMap>,
     gas: Option<AxisMap>,
     brake: Option<AxisMap>,
+    /// Turn steering, gas and brake the other way round.
+    invert: [bool; 3],
+    /// Degrees from full left to full right in the game.
+    lock: u16,
+    /// Degrees the wheel base itself is set to turn.
+    rotation: u16,
+}
+
+impl Default for WheelMap {
+    fn default() -> Self {
+        Self {
+            steer: None,
+            gas: None,
+            brake: None,
+            invert: [false; 3],
+            lock: 180,
+            rotation: 900,
+        }
+    }
 }
 
 impl WheelMap {
+    pub(crate) fn normalize(&mut self) {
+        self.lock = self.lock.clamp(*LOCK.start(), *LOCK.end());
+        self.rotation = self.rotation.clamp(*ROTATION.start(), *ROTATION.end());
+    }
+
+    /// Steering from -1 (left) to 1 (right), or how far a pedal is pressed.
+    fn amount(&self, part: usize, map: &AxisMap, readings: &[Reading]) -> f32 {
+        if part > 0 {
+            let pressed = position(map, readings).max(0.);
+            let present = readings.iter().any(|r| map.is(r));
+            return match present {
+                true if self.invert[part] => 1. - pressed,
+                _ => pressed,
+            };
+        }
+        let Some(r) = readings.iter().find(|r| map.is(r)) else {
+            return 0.;
+        };
+        // The axis covers the base's rotation; full lock is part of that.
+        let turned = (f32::from(r.value) - f32::from(map.rest)) / f32::from(i16::MAX);
+        let degrees = turned * f32::from(self.rotation) / 2.;
+        let mut steer = (degrees / (f32::from(self.lock) / 2.)).clamp(-1., 1.);
+        if map.full < map.rest {
+            steer = -steer;
+        }
+        if self.invert[0] {
+            -steer
+        } else {
+            steer
+        }
+    }
+
     fn part(&mut self, i: usize) -> &mut Option<AxisMap> {
         match i {
             0 => &mut self.steer,
             1 => &mut self.gas,
             _ => &mut self.brake,
         }
+    }
+}
+
+impl AxisMap {
+    fn is(&self, r: &Reading) -> bool {
+        r.device == self.device && r.axis == self.axis
     }
 }
 
@@ -70,9 +137,7 @@ pub(crate) struct Setup {
 /// Position from rest (0) to the taught end (1); negative is the other way.
 fn position(map: &AxisMap, readings: &[Reading]) -> f32 {
     let travel = f32::from(map.full) - f32::from(map.rest);
-    let found = readings
-        .iter()
-        .find(|r| r.device == map.device && r.axis == map.axis);
+    let found = readings.iter().find(|r| map.is(r));
     match found {
         Some(r) if travel != 0. => {
             ((f32::from(r.value) - f32::from(map.rest)) / travel).clamp(-1., 1.)
@@ -92,16 +157,16 @@ fn pulse(amount: f32, slot: u64) -> bool {
 pub(crate) fn mask(map: &WheelMap, readings: &[Reading], frame: u64) -> u16 {
     // Two frames per slot, so games that read every other frame see each press.
     let slot = frame / 2;
-    let at = |a: &Option<AxisMap>| a.as_ref().map_or(0., |a| position(a, readings));
+    let at = |part, a: &Option<AxisMap>| a.as_ref().map_or(0., |a| map.amount(part, a, readings));
     let mut mask = 0;
-    let steer = at(&map.steer);
+    let steer = at(0, &map.steer);
     if pulse(steer.abs(), slot) {
         mask |= if steer > 0. { 1 } else { 2 };
     }
-    if pulse(at(&map.gas), slot) {
+    if pulse(at(1, &map.gas), slot) {
         mask |= 1 << 4;
     }
-    if pulse(at(&map.brake), slot) {
+    if pulse(at(2, &map.brake), slot) {
         mask |= 1 << 5;
     }
     mask
@@ -138,7 +203,7 @@ fn chosen(rest: &[Reading], far: &[Reading]) -> Option<AxisMap> {
 }
 
 impl App {
-    pub(crate) fn wheel_controls(&mut self, ui: &Ui, x: f32) {
+    pub(crate) fn wheel_controls(&mut self, ui: &mut Ui, x: f32) {
         let colors = theme(ui);
         let readings = self.devices.axes();
         if let Some(l) = &mut self.wheel.listening {
@@ -153,7 +218,7 @@ impl App {
         };
         label_fit(ui, rect(x, 190., 770., 30.), &found, 15., colors.muted);
         for (i, (name, help)) in PARTS.iter().enumerate() {
-            let y = 236. + i as f32 * 92.;
+            let y = [236., 386., 476.][i];
             line(ui, x, y, 770.);
             text(ui, x + 5., y + 26., *name, 17., colors.text);
             label_fit(
@@ -169,10 +234,14 @@ impl App {
                 Some(l) => chosen(&l.rest, &l.far),
                 None => self.cfg.wheel.part(i).clone(),
             };
-            let bar = rect(x + 130., y + 18., 390., 16.);
+            let bar = rect(x + 130., y + 18., 290., 16.);
             fill(ui, bar, 8, colors.box_fill);
             if let Some(map) = &map {
-                let at = position(map, &readings);
+                // While setting there is no direction yet, so show raw travel.
+                let at = match listening {
+                    Some(_) => position(map, &readings),
+                    None => self.cfg.wheel.amount(i, map, &readings),
+                };
                 let (from, to) = if i == 0 {
                     let middle = bar.center().x;
                     let end = middle + at * bar.width() / 2.;
@@ -188,6 +257,11 @@ impl App {
                 );
             }
             let waiting = listening.is_some();
+            let inverted = self.cfg.wheel.invert[i];
+            if button(ui, rect(x + 434., y + 9., 94., 34.), "Invert", inverted).clicked() {
+                self.cfg.wheel.invert[i] = !inverted;
+                self.save_config();
+            }
             let label = if waiting { "Done" } else { "Set" };
             if button(ui, rect(x + 540., y + 9., 110., 34.), label, waiting).clicked() {
                 if let Some(l) = self.wheel.listening.take().filter(|l| l.part == i) {
@@ -212,10 +286,37 @@ impl App {
                 self.save_config();
             }
         }
+        let wheel = &mut self.cfg.wheel;
+        let mut done = false;
+        for (y, name, value, range) in [
+            (320., "Steering lock", &mut wheel.lock, LOCK),
+            (
+                352.,
+                "Wheel rotation (as in Pit House)",
+                &mut wheel.rotation,
+                ROTATION,
+            ),
+        ] {
+            text(ui, x + 5., y, name, 14., colors.text);
+            let slider = ui
+                .scope(|ui| {
+                    ui.spacing_mut().slider_width = 420.;
+                    ui.put(
+                        rect(x + 260., y - 12., 510., 24.),
+                        Slider::new(value, range).suffix("°").step_by(10.),
+                    )
+                })
+                .inner;
+            // Save once the handle is let go, not on every step.
+            done |= slider.drag_stopped() || (slider.changed() && !slider.dragged());
+        }
+        if done {
+            self.save_config();
+        }
         text(
             ui,
             x,
-            526.,
+            578.,
             "Gas holds A and brake holds B. No force feedback.",
             14.,
             colors.muted,
@@ -245,6 +346,28 @@ mod tests {
     }
 
     #[test]
+    fn steering_lock_sets_how_far_to_turn_for_full_steering() {
+        let axis = AxisMap {
+            device: "wheel".into(),
+            axis: 0,
+            rest: 0,
+            full: 8000,
+        };
+        let mut map = WheelMap::default();
+        // A quarter of the travel of a 900 degree base is 112.5 degrees.
+        let quarter = [read(0, i16::MAX / 4)];
+        for (lock, expected) in [(90, 1.0), (450, 0.5), (900, 0.25), (1800, 0.125)] {
+            map.lock = lock;
+            let got = map.amount(0, &axis, &quarter);
+            assert!((got - expected).abs() < 0.001, "{lock}: {got}");
+        }
+        map.lock = 5000;
+        map.rotation = 0;
+        map.normalize();
+        assert_eq!((map.lock, map.rotation), (1800, 90));
+    }
+
+    #[test]
     fn setup_picks_the_moved_axis_and_drives_the_right_buttons() {
         // Pedals often rest at one end of their range.
         let rest = [read(0, 0), read(1, -32768), read(2, -32768)];
@@ -259,7 +382,7 @@ mod tests {
         assert_eq!((gas.axis, gas.rest, gas.full), (1, -32768, 32767));
         assert!(chosen(&rest, &rest).is_none());
 
-        let map = WheelMap {
+        let mut map = WheelMap {
             steer: Some(AxisMap {
                 device: "wheel".into(),
                 axis: 0,
@@ -267,7 +390,7 @@ mod tests {
                 full: 8000,
             }),
             gas: Some(gas),
-            brake: None,
+            ..WheelMap::default()
         };
         let all = |r: &[Reading]| (0..40).fold(0, |m, f| m | mask(&map, r, f));
         assert_eq!(all(&[read(0, 8000), read(1, -32768)]), 1, "right");
@@ -277,5 +400,13 @@ mod tests {
             "left and gas"
         );
         assert_eq!(all(&[]), 0, "unplugged");
+
+        map.invert = [true, false, false];
+        let all = |r: &[Reading]| (0..40).fold(0, |m, f| m | mask(&map, r, f));
+        assert_eq!(all(&[read(0, 8000), read(1, -32768)]), 2, "inverted");
+        map.invert = [false, true, false];
+        let all = |r: &[Reading]| (0..40).fold(0, |m, f| m | mask(&map, r, f));
+        assert_eq!(all(&[read(1, -32768)]), 1 << 4, "inverted pedal");
+        assert_eq!(all(&[]), 0, "an unplugged inverted pedal stays off");
     }
 }
