@@ -52,12 +52,12 @@ impl Run {
                 26..=28 => (26, 294., 261.), // Midnight
                 29..=31 => (29, 361., 444.), // Sky
                 32..=34 => (32, 550., 727.), // 240
-                35..=37 => (35, 846., 292.), // 2x
+                35..=37 => (35, 846., 306.), // 2x
                 39..=43 => (39, 846., 480.), // hold the dog preview
                 45..=47 => (45, 913., 245.), // Crisp
                 48..=50 => (48, 350., 34.),  // Player
                 65..=67 => (65, 527., 260.), // Paper
-                68..=70 => (68, 975., 292.), // 4x
+                68..=70 => (68, 975., 306.), // 4x
                 71..=73 => (71, 151., 727.), // 30
                 80..=82 => (80, 350., 34.),
                 91..=93 => (91, 410., 260.),    // Ember
@@ -126,7 +126,7 @@ impl Run {
                             .unwrap();
                         if matches!(name, "SettingsDefault" | "Compare" | "Settings") {
                             // Compare only the sprite, excluding all theme-dependent chrome.
-                            let region = rect(706., 350., 278., 278.);
+                            let region = rect(712., 366., 248., 248.);
                             let dog = image.region(&region, Some(i.pixels_per_point()));
                             let rgba: Vec<_> =
                                 dog.pixels.iter().flat_map(|p| p.to_array()).collect();

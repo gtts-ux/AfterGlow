@@ -430,9 +430,18 @@ impl App {
             {
                 self.cfg.pxs_style = i;
             }
+            if label == "Clean" {
+                center(
+                    ui,
+                    rect(at.left() - 12., at.bottom() + 3., at.width() + 24., 14.),
+                    "Recommended",
+                    11.,
+                    t.accent,
+                );
+            }
         }
         let bw = (w - 16.) / 3.;
-        let controls_y = y + 89. + extra * 11.;
+        let controls_y = y + 103. + extra * 11.;
         for (i, (label, value)) in [("Off", 1), ("2×", 2), ("4×", 4)].into_iter().enumerate() {
             if button(
                 ui,
