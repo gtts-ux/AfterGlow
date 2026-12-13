@@ -1,17 +1,16 @@
-Afterglow 0.4.5 makes **PXS Clean** edges clearer.
+Afterglow 0.4.6 makes **PXS Clean** round curves while keeping straight shapes square.
 
 ## Download
 
 - **Windows (64-bit):** `Afterglow-Windows-x64.zip`. Extract it and run `Afterglow.exe`. The app is unsigned: if Windows warns you, choose **More info**, then **Run anyway**.
 - **Intel Mac:** `Afterglow-macOS-Intel.zip`. Extract it and open `Afterglow.app`. The app has no Apple notarization, so the first time you may need to right-click it and choose **Open**.
 
-## New in 0.4.5
+## New in 0.4.6
 
-The **Clean** edge style has new rules, based on MMPX by Morgan McGuire and Mara Gagiu:
+The **Clean** edge style now chooses when to round a corner:
 
-- Sloped lines step evenly and square corners stay square.
-- Palette colors that look alike no longer blur into each other on Game Boy screens.
-- Soft color shading is blended evenly instead of leaning to one side.
+- Small dots, curves and uneven slopes are rounded again.
+- Letters, boxes, bars and other straight edges stay square.
 
 Smooth and Crisp are unchanged.
 

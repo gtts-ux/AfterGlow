@@ -23,10 +23,11 @@ pub(crate) fn expand_clean(
     factor: usize,
 ) -> ColorImage {
     match factor {
-        2 => double_clean(source, shades).0,
+        2 => double_clean(source, shades, STRAIGHT).0,
         4 => {
-            let (twice, shades) = double_clean(source, shades);
-            double_clean(&twice, shades.as_deref()).0
+            let (twice, shades) = double_clean(source, shades, STRAIGHT);
+            // Every run is twice as long in the once doubled picture.
+            double_clean(&twice, shades.as_deref(), 2 * STRAIGHT).0
         }
         _ => source.clone(),
     }
@@ -46,11 +47,19 @@ pub(crate) fn expand_style(
     }
 }
 
+/// An edge running straight for this many dots belongs to a box, wall or
+/// letter and keeps its square corner. Shorter runs are slopes and curves.
+const STRAIGHT: isize = 3;
+
 /// One MMPX magnification pass (McGuire and Gagiu, 2021). The rules follow
 /// their MIT reference code; see THIRD_PARTY.txt. Each dot becomes a 2 × 2
 /// cell whose quarters are the dot itself or one of its four neighbors.
 /// Returns the palette indices of the result when `shades` is given.
-fn double_clean(source: &ColorImage, shades: Option<&[u8]>) -> (ColorImage, Option<Vec<u8>>) {
+fn double_clean(
+    source: &ColorImage,
+    shades: Option<&[u8]>,
+    straight: isize,
+) -> (ColorImage, Option<Vec<u8>>) {
     let [width, height] = source.size;
     let mut result = ColorImage::new([2 * width, 2 * height], Color32::TRANSPARENT);
     let mut result_shades = shades.map(|_| vec![0; 4 * width * height]);
@@ -220,6 +229,79 @@ fn double_clean(source: &ColorImage, shades: Option<&[u8]>) -> (ColorImage, Opti
                         }
                     }
                     quarters = [j, k, l, m];
+
+                    // Round what MMPX left square where the edges are short.
+                    // Each corner looks along its own two directions.
+                    for (quarter, (dx, dy)) in
+                        [(-1, -1), (1, -1), (-1, 1), (1, 1)].into_iter().enumerate()
+                    {
+                        if quarters[quarter] != e {
+                            continue;
+                        }
+                        let (side, up) = (at(x + dx, y), at(x, y + dy));
+                        // Both sides meeting here agree, stand out from the dot
+                        // and do not carry on around it.
+                        if !same(side, up)
+                            || !edge(e, side)
+                            || !edge(e, up)
+                            || same(side, at(x - dx, y))
+                            || same(up, at(x, y - dy))
+                        {
+                            continue;
+                        }
+                        // Dots along one edge of the shape, walking away from
+                        // the corner as far as the picture goes.
+                        let run = |step: (isize, isize), out: (isize, isize)| {
+                            (0..straight)
+                                .take_while(|&n| {
+                                    let (i, j) = (x + n * step.0, y + n * step.1);
+                                    (0..width as isize).contains(&i)
+                                        && (0..height as isize).contains(&j)
+                                        && same(e, at(i, j))
+                                        && !same(e, at(i + out.0, j + out.1))
+                                })
+                                .count() as isize
+                        };
+                        let along = run((-dx, 0), (0, dy));
+                        let down = run((0, -dy), (dx, 0));
+                        if along >= straight || down >= straight {
+                            continue;
+                        }
+                        // A step twice as long one way belongs to a 2:1 slope
+                        // when the step before or after it is as long. MMPX
+                        // has drawn those evenly. Lone uneven steps round.
+                        // `run_from` checks for such a step: `n` dots from
+                        // `start`, each bare on its `out` side.
+                        let run_from = |start: (isize, isize),
+                                        step: (isize, isize),
+                                        out: (isize, isize),
+                                        n| {
+                            (0..n).all(|k: isize| {
+                                let i = x + start.0 + k * step.0;
+                                let j = y + start.1 + k * step.1;
+                                same(e, at(i, j)) && !same(e, at(i + out.0, j + out.1))
+                            })
+                        };
+                        let regular = if along == 2 * down {
+                            let (n, step, out) = (along, (-dx, 0), (0, dy));
+                            run_from((dx * n, -dy), step, out, n)
+                                || run_from((-dx * n, dy), step, out, n)
+                        } else if down == 2 * along {
+                            let (n, step, out) = (down, (0, -dy), (dx, 0));
+                            run_from((-dx, dy * n), step, out, n)
+                                || run_from((dx, -dy * n), step, out, n)
+                        } else {
+                            false
+                        };
+                        // An uneven corner is part of a slope only when the
+                        // shape carries on diagonally; a lone bar stays square.
+                        let carries_on = same(e, at(x - dx * along, y + dy))
+                            || same(e, at(x + dx, y - dy * down));
+                        if !regular && (along == down || carries_on) {
+                            quarters[quarter] = side;
+                        }
+                    }
+
                     // In a corner of the picture, the repeated edge says nothing
                     // about what lies beyond, so the dot stays whole toward inside.
                     let (left, top) = (x == 0, y == 0);
@@ -949,8 +1031,8 @@ mod tests {
                 p[3] = 255;
             }
         }
-        let (_, expected) = double_clean(&plain, Some(&shades));
-        let (_, found) = double_clean(&dimmed, Some(&shades));
+        let (_, expected) = double_clean(&plain, Some(&shades), STRAIGHT);
+        let (_, found) = double_clean(&dimmed, Some(&shades), STRAIGHT);
         assert_eq!(found, expected);
     }
 
@@ -989,11 +1071,11 @@ mod tests {
         for colored in [true, false] {
             let whole = shaded(16, &shades, palette);
             let keys = (!colored).then_some(&shades[..]);
-            let (image, _) = double_clean(&whole, keys);
+            let (image, _) = double_clean(&whole, keys, STRAIGHT);
             for first in (0..400 - 40).step_by(30) {
                 let range = first * 16..(first + 40) * 16;
                 let part = shaded(16, &shades[range.clone()], palette);
-                let (expected, _) = double_clean(&part, keys.map(|k| &k[range.clone()]));
+                let (expected, _) = double_clean(&part, keys.map(|k| &k[range.clone()]), STRAIGHT);
                 // Rules look up to three rows away.
                 for y in 6..74 {
                     for x in 0..32 {
@@ -1002,6 +1084,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn clean_keeps_straight_shapes_square() {
+        // A box, and a short bar two dots long, keep their corners.
+        let boxed: Vec<_> = (1..5).flat_map(|y| (1..6).map(move |x| (x, y))).collect();
+        for at in [&boxed[..], &[(3, 2), (3, 3)]] {
+            let source = drawing(at);
+            for factor in [2, 4] {
+                let expanded = clean(&source, factor);
+                for y in 0..expanded.height() {
+                    for x in 0..expanded.width() {
+                        assert_eq!(expanded[(x, y)], source[(x / factor, y / factor)]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clean_rounds_small_blobs_and_uneven_slopes() {
+        let blob = clean(&drawing(&[(2, 2), (3, 2), (2, 3), (3, 3)]), 2);
+        for corner in [(4, 4), (7, 4), (4, 7), (7, 7)] {
+            assert_eq!(blob[corner], Color32::BLACK, "{corner:?}");
+        }
+        // Steps of two and one dots in turn: not a slope MMPX draws by itself.
+        let tops = [8, 8, 7, 6, 6, 5, 4, 4, 3];
+        let mut hill = ColorImage::new([9, 10], Color32::BLACK);
+        for (x, top) in tops.into_iter().enumerate() {
+            for y in top..10 {
+                hill[(x, y)] = Color32::WHITE;
+            }
+        }
+        let keys = ids(&hill);
+        let (rounded, _) = double_clean(&hill, Some(&keys), STRAIGHT);
+        let (square, _) = double_clean(&hill, Some(&keys), 1);
+        assert!(rounded != square);
     }
 
     #[test]

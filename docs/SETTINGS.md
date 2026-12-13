@@ -36,6 +36,8 @@ With 2× or 4× selected, choose **Smooth** (the blend above) or **Crisp**. Cris
 
 From 0.4.5 Clean follows the [MMPX](https://casual-effects.com/research/McGuire2021PixelArt/index.html) rules by Morgan McGuire and Mara Gagiu. Compared with the earlier rules it also draws 2:1 slopes, keeps square corners square, reconnects crossing lines and points the tips of small triangles. A rule may recolor part of an original pixel. On Game Boy screens Clean compares the four palette shades themselves, so shades that look alike, such as the DMG palette's two greens, keep a solid edge. Soft color shading on Game Boy Color and Advance is blended evenly around each pixel. Large frames are processed on up to four CPU cores.
 
+From 0.4.6 Clean also rounds small dots, curves and uneven slopes, which MMPX alone leaves square. A corner rounds when both edges leaving it are one or two dots long, or when it is one step of an uneven slope. An edge running straight for three dots or more keeps its corner, so letters, boxes and bars stay sharp.
+
 ## Frame rate (0.4.1)
 
 The player no longer draws hidden layers behind the game picture. Measured with Starfall and 4× PXS on the Retina Intel Mac used for development:

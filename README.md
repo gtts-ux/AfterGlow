@@ -2,7 +2,7 @@
 
 A native Rust emulator for the Game Boy, Game Boy Color and (early) Game Boy Advance. It opens directly into **Starfall**, an original 32 KiB game with source included. No ROM download or boot image is needed.
 
-[Download for Windows](https://github.com/gtts-ux/AfterGlow/releases/download/v0.4.5/Afterglow-Windows-x64.zip) · [Download for Intel Mac](https://github.com/gtts-ux/AfterGlow/releases/download/v0.4.5/Afterglow-macOS-Intel.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.4.5) · [Settings and PXS](docs/SETTINGS.md)
+[Download for Windows](https://github.com/gtts-ux/AfterGlow/releases/download/v0.4.6/Afterglow-Windows-x64.zip) · [Download for Intel Mac](https://github.com/gtts-ux/AfterGlow/releases/download/v0.4.6/Afterglow-macOS-Intel.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.4.6) · [Settings and PXS](docs/SETTINGS.md)
 
 ![Afterglow running Starfall](docs/screenshots/Player.png)
 
@@ -78,7 +78,7 @@ cargo run --release --locked -p afterglow
 cargo run --release --locked -p afterglow -- homebrew/Starfall.gb
 ```
 
-The executable is `target/release/afterglow` or `target\release\afterglow.exe` with the default Cargo target directory. Only the Intel Mac build was tested for 0.4.5. The repository includes a Windows CI workflow. To build a macOS application for your host architecture, run the following in a fresh destination.
+The executable is `target/release/afterglow` or `target\release\afterglow.exe` with the default Cargo target directory. Only the Intel Mac build was tested for 0.4.6. The repository includes a Windows CI workflow. To build a macOS application for your host architecture, run the following in a fresh destination.
 
 ```sh
 scripts/package-macos.sh dist/Afterglow.app
