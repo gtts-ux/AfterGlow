@@ -291,7 +291,7 @@ impl App {
         for (y, name, value, range) in [
             (320., "Steering lock", &mut wheel.lock, LOCK),
             (
-                352.,
+                358.,
                 "Wheel rotation (as in Pit House)",
                 &mut wheel.rotation,
                 ROTATION,

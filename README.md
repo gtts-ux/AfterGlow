@@ -2,7 +2,7 @@
 
 A native Rust emulator for the Game Boy, Game Boy Color and (early) Game Boy Advance. It opens directly into **Starfall**, an original 32 KiB game with source included. No ROM download or boot image is needed.
 
-[Download for Windows (0.7.0, wheel support)](https://github.com/gtts-ux/AfterGlow/releases/download/v0.7.0-windows/Afterglow-Windows-x64.zip) · [Download for Intel Mac (0.6.0)](https://github.com/gtts-ux/AfterGlow/releases/download/v0.6.0/Afterglow-macOS-Intel.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.7.0-windows) · [Settings and PXS](docs/SETTINGS.md)
+[Download for Windows (0.8.0, wheel support)](https://github.com/gtts-ux/AfterGlow/releases/download/v0.8.0-windows/Afterglow-Windows-x64.zip) · [Download for Intel Mac (0.6.0)](https://github.com/gtts-ux/AfterGlow/releases/download/v0.6.0/Afterglow-macOS-Intel.zip) · [Release notes and checksums](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.8.0-windows) · [Settings and PXS](docs/SETTINGS.md)
 
 ![Afterglow running Starfall](docs/screenshots/Player.png)
 

@@ -1,4 +1,4 @@
-# Afterglow 0.7.0 · Settings and PXS
+# Afterglow 0.8.0 · Settings and PXS
 
 **13 December 2026**
 
@@ -104,6 +104,10 @@ Cartridge files carry no icon. Each picture is captured by running the game sile
 
 ## Wheel and pedals (Windows only)
 
-Open **Controls → Wheel**. Set up the wheel base in the maker's software first (Moza Pit House for Moza), then start Afterglow. For each of Steering, Gas and Brake, press **Set**, move only that control to its far end, and press **Done**. For steering, turn right as far as you want to count as full lock; 90 to 180 degrees feels natural. The bar shows what Afterglow reads.
+Open **Controls → Wheel**. Set up the wheel base in the maker's software first (Moza Pit House for Moza), then start Afterglow. For each of Steering, Gas and Brake, press **Set**, move only that control, and press **Done**: press a pedal fully, or turn the wheel right about a quarter turn from center. The bar shows what Afterglow reads.
+
+- **Invert** reverses that control, if it works the wrong way round.
+- **Steering lock** is how far the wheel turns from full left to full right in the game, from 90 to 1800 degrees. At 180, a quarter turn each way is full steering.
+- **Wheel rotation** must match the rotation set in Pit House (or your wheel's software), so that the lock is measured in real degrees. A lock larger than the rotation cannot reach full steering.
 
 Games on these consoles only know whether a button is pressed. A half-turned wheel or half-pressed pedal therefore holds its button half of the time, in short pulses. Steering presses Left or Right, gas presses A and brake presses B, in every game. There is no force feedback. Wheel buttons are not used; keep the keyboard or a gamepad for Start and Select.

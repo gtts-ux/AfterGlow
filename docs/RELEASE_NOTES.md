@@ -1,4 +1,4 @@
-Afterglow 0.7.0 adds **steering wheel and pedal** support. This version is for **Windows only**.
+Afterglow 0.8.0 adds **Invert** and **Steering lock** to the steering wheel and pedal setup. This version is for **Windows only**.
 
 ## Download
 
@@ -7,7 +7,9 @@ Afterglow 0.7.0 adds **steering wheel and pedal** support. This version is for *
 
 ## Wheel and pedals
 
-- Set them up under **Controls → Wheel**: steering, gas and brake.
+- **Steering lock** from 90 to 1800 degrees. Set **Wheel rotation** to match Pit House.
+- **Invert** for steering, gas and brake.
+- Set them up under **Controls → Wheel**. After updating from 0.7.0, check that steering still goes the right way.
 - A partly turned wheel or half-pressed pedal pulses its button, since the games only know pressed or released. Gas is A, brake is B.
 - Made with the Moza R12 and CRP2 pedals in mind; other wheels that Windows sees as a joystick should work the same way.
 
@@ -15,4 +17,4 @@ Afterglow 0.7.0 adds **steering wheel and pedal** support. This version is for *
 
 This has not yet been tried with a real wheel. There is no force feedback, and wheel buttons are not used. GBA support remains experimental.
 
-[Settings guide](https://github.com/gtts-ux/AfterGlow/blob/v0.7.0-windows/docs/SETTINGS.md)
+[Settings guide](https://github.com/gtts-ux/AfterGlow/blob/v0.8.0-windows/docs/SETTINGS.md)
