@@ -4,6 +4,8 @@ AFTERGLOW • THIRD-PARTY NOTICES
 The Afterglow application and the original Starfall homebrew are offered under
 the MIT license in LICENSE. Their dependencies and fonts retain their own
 licenses. The macOS application links SDL2 for device access and audio output.
+Bahia Drive is included as a cartridge image only; the MIT license above does
+not cover it.
 
 Manrope, Copyright 2019 The Manrope Project Authors (static weight instance)
 IBM Plex Mono Medium, Copyright 2017 IBM Corp.

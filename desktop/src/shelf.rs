@@ -590,9 +590,10 @@ impl App {
             } else {
                 DIM
             };
-            let wide = if game.path.is_some() { 0.45 } else { 0.74 };
+            let removable = !storage::bundled(&game, &self.dir);
+            let wide = if removable { 0.45 } else { 0.74 };
             like |= key(ui, face.area(0.13, 0.875, wide, 0.058), heart, gold, true).clicked();
-            if game.path.is_some() {
+            if removable {
                 remove = key(
                     ui,
                     face.area(0.595, 0.875, 0.275, 0.058),

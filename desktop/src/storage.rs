@@ -8,6 +8,45 @@ use std::{
 };
 
 pub const STARFALL: &[u8] = include_bytes!("../../homebrew/Starfall.gb");
+pub const BAHIA: &[u8] = include_bytes!("../../homebrew/BahiaDrive.gba");
+const BAHIA_FILE: &str = "Bahia Drive.gba";
+
+/// The games that ship with Afterglow. They can't be removed from the library.
+pub fn bundled(game: &Game, dir: &Path) -> bool {
+    game.path
+        .as_ref()
+        .is_none_or(|path| *path == dir.join(BAHIA_FILE))
+}
+
+/// Unpack Bahia Drive into the data folder, where it loads like any other
+/// cartridge, and shelve it next to Starfall.
+pub fn shelve_bahia(dir: &Path, games: &mut Vec<Game>) -> Result<(), String> {
+    let path = dir.join(BAHIA_FILE);
+    if fs::read(&path).ok().as_deref() != Some(BAHIA) {
+        write(&path, BAHIA)?;
+    }
+    if games.iter().any(|g| g.path.as_ref() == Some(&path)) {
+        return Ok(());
+    }
+    let machine = afterglow_gba::Gba::new(BAHIA.to_vec())?;
+    let beside = games
+        .iter()
+        .position(|g| g.path.is_none())
+        .map_or(games.len(), |i| i + 1);
+    games.insert(
+        beside,
+        Game {
+            path: Some(path),
+            title: "Bahia Drive".into(),
+            mapper: "GBA".into(),
+            size: BAHIA.len() / 1024,
+            favorite: false,
+            battery: true,
+            crc: machine.checksum(),
+        },
+    );
+    Ok(())
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Game {
@@ -259,6 +298,22 @@ pub fn home() -> PathBuf {
 mod tests {
     use super::*;
     use eframe::egui::Key;
+    #[test]
+    fn bahia_drive_is_shelved_once_beside_starfall() {
+        let dir = std::env::temp_dir().join(format!("afterglow-bahia-{}", std::process::id()));
+        let m = Machine::new(STARFALL.to_vec()).unwrap();
+        let other = Game::from(&m, Some("demo.gb".into()));
+        let mut games = vec![Game::from(&m, None), other];
+        shelve_bahia(&dir, &mut games).unwrap();
+        shelve_bahia(&dir, &mut games).unwrap();
+        assert_eq!(games.len(), 3);
+        assert_eq!(games[1].title, "Bahia Drive");
+        assert!(bundled(&games[0], &dir) && bundled(&games[1], &dir));
+        assert!(!bundled(&games[2], &dir));
+        assert_eq!(fs::read(games[1].path.as_ref().unwrap()).unwrap(), BAHIA);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn large_library_round_trips_and_invalid_json_is_reported() {
         let dir =

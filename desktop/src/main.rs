@@ -107,6 +107,7 @@ impl App {
         if !cfg.games.iter().any(|g| g.path.is_none()) {
             cfg.games.push(game.clone())
         }
+        let shelved = storage::shelve_bahia(&dir, &mut cfg.games);
         let now = Instant::now();
         let mut app = Self {
             machine,
@@ -146,6 +147,9 @@ impl App {
             skip_break: false,
             timeline: Default::default(),
         };
+        if let Err(error) = shelved {
+            app.notify(error);
+        }
         if let Some(error) = app.library_error.clone() {
             app.notify(error);
         }

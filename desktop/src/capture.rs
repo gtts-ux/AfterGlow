@@ -239,7 +239,7 @@ impl Run {
             272 => {
                 assert!(app.page == Page::Player);
                 assert_eq!(app.game.title, "Starfall external");
-                assert_eq!(app.cfg.games.len(), 2);
+                assert_eq!(app.cfg.games.len(), 3);
                 app.page = Page::Debugger;
                 app.debug.tab = 4;
             }

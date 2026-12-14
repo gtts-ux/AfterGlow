@@ -1,20 +1,20 @@
-Afterglow 0.8.0 adds **Invert** and **Steering lock** to the steering wheel and pedal setup. This version is for **Windows only**.
+Afterglow 0.9.0 adds **Bahia Drive**, a Game Boy Advance driving game, to the library next to Starfall. It is ready to play on first launch.
 
 ## Download
 
-- **Windows x64** — Extract `Afterglow-Windows-x64.zip` and open `Afterglow.exe`. The executable is unsigned. Verify it with `SHA256SUMS.txt`.
-- **Intel Mac** — stay on [0.6.0](https://github.com/gtts-ux/AfterGlow/releases/tag/v0.6.0).
+- **Windows x64** — Extract `Afterglow-Windows-x64.zip` and open `Afterglow.exe`. The executable is unsigned.
+- **Intel Mac** — Extract `Afterglow-macOS-Intel.zip` and open `Afterglow.app`. The app is not notarized.
 
-## Wheel and pedals
+Verify either download with `SHA256SUMS.txt`.
 
-- **Steering lock** from 90 to 1800 degrees. Set **Wheel rotation** to match Pit House.
-- **Invert** for steering, gas and brake.
-- Set them up under **Controls → Wheel**. After updating from 0.7.0, check that steering still goes the right way.
-- A partly turned wheel or half-pressed pedal pulses its button, since the games only know pressed or released. Gas is A, brake is B.
-- Made with the Moza R12 and CRP2 pedals in mind; other wheels that Windows sees as a joystick should work the same way.
+## Changes
+
+- **Bahia Drive** is built in. Afterglow unpacks it into its data folder, and saves work as for any other cartridge.
+- Built-in games have no **Remove** button.
+- Wheel and pedal support from 0.7.0 and 0.8.0 remains Windows only.
 
 ## Known limitations
 
-This has not yet been tried with a real wheel. There is no force feedback, and wheel buttons are not used. GBA support remains experimental.
+GBA support remains experimental: the four Game Boy style sound channels are silent and timing is approximate. The wheel setup has not yet been tried with a real wheel.
 
-[Settings guide](https://github.com/gtts-ux/AfterGlow/blob/v0.8.0-windows/docs/SETTINGS.md)
+[Settings guide](https://github.com/gtts-ux/AfterGlow/blob/v0.9.0/docs/SETTINGS.md)

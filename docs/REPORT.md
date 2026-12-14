@@ -9,7 +9,7 @@ Afterglow plays its included homebrew at the target rate on the tested host. The
 * The [core](../core/src/lib.rs) implements SM83 instructions including the CB page, interrupts, HALT and STOP, the memory map, MBC1/2/3/5, RAM and clock persistence, timers, OAM DMA, serial and joypad registers. The LCD renders background, window and objects. Audio uses two pulse channels, wave playback and noise.
 * The [desktop](../desktop/src/main.rs) provides a searchable local library, drag-and-drop, favorites, battery filtering, six palettes, fullscreen and scaling, pixel grid, LCD persistence, configurable keyboard and controller input, volume, speed, reset, pause, fast-forward, nine save slots and performance statistics.
 * The [debugger](../desktop/src/debugger.rs) includes CPU registers and flags, live disassembly, stepping, PC breakpoints, history, a memory editor, tile and sprite inspectors, a background viewer, timer and interrupt state, serial registers and four channel level meters.
-* The [engineering plan and implementation notes](ARCHITECTURE.md) describe the acceptance criteria, timing and persistence boundaries. The [build guide](../README.md) includes controls and installation instructions. The only cartridge distributed is the original MIT-licensed Starfall. No proprietary boot image or third-party emulator core is present.
+* The [engineering plan and implementation notes](ARCHITECTURE.md) describe the acceptance criteria, timing and persistence boundaries. The [build guide](../README.md) includes controls and installation instructions. The cartridges distributed are the original MIT-licensed Starfall and, from 0.9.0, Bahia Drive. No proprietary boot image or third-party emulator core is present.
 
 ## Results
 
